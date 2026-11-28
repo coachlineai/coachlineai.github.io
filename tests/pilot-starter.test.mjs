@@ -22,14 +22,14 @@ test('verified sandbox client receives meals from the saved profile, workouts, a
     fetch:async(url,opts)=>{if(url.endsWith("/send-typing-indicator")){indicators.push(JSON.parse(opts.body));throw Error("indicator unavailable");}deliveries.push(JSON.parse(opts.body));return Response.json({message_handle:'ok'})}});
   const script=load('cycle.ts').replaceAll('export ','')+'\n'+load('trainer.ts').replaceAll('export ','')+'\n'+load('index.ts').replace(/^import .*;$/gm,'');
   vm.runInContext(stripTypeScriptTypes(script),ctx);
-  ctx.capture=async(parts)=>{requests.push(JSON.parse(parts[0].text));return {meal:'Monday: Rice and beans',workout:'Monday: Easy strength, 30 minutes',review:''}};
+  ctx.capture=async(parts)=>{requests.push(JSON.parse(parts[0].text));return {meal:'* **Monday:** Rice and beans',workout:'- **Monday:** Easy strength, 30 minutes',review:''}};
   vm.runInContext('generate=capture',ctx);
   const result=await handler(new Request('https://example.invalid',{method:'POST',headers:{'x-worker-token':'fixture'}}));
   assert.equal(indicators[0].state,"start");assert.equal(indicators[0].from_number,"test-line");assert.equal(result.status,204);assert.deepEqual(requests[0].profile.food_allergies,['Peanuts']);
   assert.equal(requests[0].profile.session_length,'30 minutes');assert.equal(requests[0].profile.phone,undefined);
   assert.deepEqual(deliveries.map(d=>d.from_number),['test-line']);
   assert.deepEqual(plans.map(p=>[p.kind,p.body]),[['meal','Monday: Rice and beans'],['workout','Monday: Easy strength, 30 minutes']]);
-  assert.match(deliveries[0].content,/all set, Sam/);assert.match(deliveries[0].content,/Rice and beans/);
+  assert.match(deliveries[0].content,/all set, Sam/);assert.match(deliveries[0].content,/🍽️ First meal idea\n• Rice and beans/);
   assert.match(deliveries[0].content,/Easy strength/);assert.match(deliveries[0].content,/PLAN OK/);
   assert.equal(deliveries[0].content.split('progress/#access=test-only').length,2);assert.equal(stored.at(-1).state,'done');
 });

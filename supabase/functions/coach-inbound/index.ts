@@ -3,7 +3,7 @@ import {generate,consentCopy, activity, captureCycle, currentPlans, modelProfile
 import {requestBeforePhoto} from './before-photo.ts';
 import { Buffer } from 'node:buffer';
 import { createClient } from 'npm:@supabase/supabase-js@2.49.8';
-import { trainerInstructions } from './trainer.ts';
+import { formatCoachText, trainerInstructions } from './trainer.ts';
 
 const env = (name: string) => Deno.env.get(name);
 const done = () => new Response(null, { status: 204 });
@@ -493,6 +493,7 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
       const parts=(await generation.json()).candidates?.[0]?.content?.parts||[];
       answer=parts.filter((p:{thought?:boolean})=>!p.thought).map((p:{text?:string})=>p.text||'').join('').trim();
       if (media) ({answer, demo} = splitExerciseDemo(answer));
+      answer = formatCoachText(answer);
       if(!answer) throw Error('empty model reply');
     } catch (error) {
       if (!media) throw error;
