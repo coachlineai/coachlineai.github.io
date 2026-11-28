@@ -1,6 +1,7 @@
+import {formatTarget} from '../progress/nutrition.js?v=goals1';
 // Each panel is built from the same answers that are submitted to the coach.
 export function renderSummary(fields, profile) {
-  const {rows, energy, targetDate, goal, direction, units, change, teen, name} = profile;
+  const {rows, energy, macros, targetDate, goal, direction, units, change, teen, name} = profile;
   const figure = fields.querySelector('figure');
   fields.classList.add('summary');
   document.querySelector('h1').textContent = name + ', here’s your plan.';
@@ -22,14 +23,17 @@ export function renderSummary(fields, profile) {
   if (targetDate) figure.querySelector('figcaption').textContent = 'Estimated progress';
   const nutrition = panel(teen ? 'Nutrition focus' : 'Your daily nutrition');
   if (energy.length) {
-    const format = (factor, divisor = 1) => [...new Set(energy.map(v => Math.round(v * factor / divisor).toLocaleString()))].join('–');
+    const items = [['Calories', formatTarget(energy)+' kcal']];
+    if (macros.length) for (const [key,label] of [['protein','Protein'],['carbs','Carbs'],['fat','Fat']]) {
+      items.push([label,formatTarget(macros.map(row=>row[key]))+' g']);
+    }
     const grid = document.createElement('div'); grid.className = 'nutrition-grid'; nutrition.append(grid);
-    for (const [label, value] of [['Calories',format(1)+' kcal'],['Protein',format(.25,4)+' g'],['Carbs',format(.5,4)+' g'],['Fat',format(.25,9)+' g']]) {
+    for (const [label, value] of items) {
       const cell=document.createElement('div'); grid.append(cell); line(cell,'strong',value); line(cell,'small',label);
     }
     const info=document.createElement('details'); nutrition.append(info);
     line(info,'summary','How these estimates work');
-    line(info,'p','Your estimate uses your age, measurements, workout frequency and selected pace. The sample split is 50% carbohydrate, 25% protein and 25% fat. Workout calories are already reflected in the activity estimate.');
+    line(info,'p','Your estimate uses your age, measurements, workout frequency and selected pace. Your protein estimate uses your starting weight, goal and workouts per week. Carbs and fat share the remaining calories, with more room for carbs at higher training frequencies. Workout calories are already reflected in the activity estimate.');
   } else {
     line(nutrition,'p',teen ? 'Plan regular meals and snacks around school and training. Your coach can help with meal ideas that respect your food allergies.' : 'Start with meals that fit your routine. A registered dietitian can help you choose a personal calorie target.');
   }

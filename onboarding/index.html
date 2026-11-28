@@ -36,8 +36,8 @@ h1 em,.estimate em{color:#6452c7;font-style:normal}.confetti{position:fixed;inse
 <main><header><b aria-hidden="true">✦</b> Coachline</header><nav aria-label="Onboarding progress"><button class="back" type="button" aria-label="Previous step">←</button><div class="track"><div class="fill"></div></div><small id="step"></small></nav><form><h1 tabindex="-1"></h1><p id="hint"></p><div class="fields"></div><footer><span role="status" id="status"></span><button class="next">Continue</button><a class="return" hidden href="sms:+16177106179">Return to Messages</a></footer></form></main>
 <dialog aria-labelledby="age-title" aria-describedby="age-description"><h2 id="age-title">Coachline is for ages 13 and up</h2><p id="age-description">You can start coaching once you turn 13. If you entered the wrong birthday, tap OK to start again.</p><button class="next" type="button" autofocus>OK</button></dialog>
 <script type="module">
-import {nutritionEstimate} from '../progress/nutrition.js';
-import {prepareSummary,renderSummary} from './summary.js';
+import {nutritionEstimate,macroTargets} from '../progress/nutrition.js?v=goals1';
+import {prepareSummary,renderSummary} from './summary.js?v=goals1';
 const $=s=>document.querySelector(s);
 const ticket=location.hash.slice(1);
 const sources=['TikTok','X','Google','YouTube','Instagram'].map(name=>[name,'<img width="25" height="25" src="../assets/referrals/'+name.toLowerCase()+'.svg" alt="">']).concat([['Friend or family','❤️'],['Other','💬']]);
@@ -514,7 +514,9 @@ function showSummary(){
   ['Your training',[['Workouts per week',answers[2]],['Workout styles',[...selections.workouts].join(', ')],['Session length',answers[18]],['Trainer or dietitian',answers[10]]]],
   ['What your coach should know',[['Food allergies',[...selections.allergies].map(v=>v==='Other food allergy'?otherAllergy.trim():v).join(', ')],['Biggest obstacle',answers[16]],['Motivation',answers[20]],['Tried calorie tracking',answers[5]],['Tried fitness apps',answers[6]],['Heard about Coachline',answers[4]]]]
  ];
- renderSummary(fields,{rows,energy:energy.length&&model.canShowIntake(energy)?energy:[],targetDate:changing?date.toLocaleDateString(undefined,{month:'long',day:'numeric',year:'numeric'}):null,goal:answers[11],direction:answers[11]==='Lose weight'?'lose':'gain',change:changing?(Math.abs(desiredKg-weightKg)/(units.weight==='lbs'?LB_KG:1)).toFixed(1):'',units:units.weight,teen,name:answers[0].trim()});
+ const visibleEnergy=model.canShowIntake(energy)?energy:[];
+ const macros=macroTargets({age:clientAge(),weightKg,workouts:answers[2],goal:answers[11]},visibleEnergy);
+ renderSummary(fields,{rows,energy:visibleEnergy,macros,targetDate:changing?date.toLocaleDateString(undefined,{month:'long',day:'numeric',year:'numeric'}):null,goal:answers[11],direction:answers[11]==='Lose weight'?'lose':'gain',change:changing?(Math.abs(desiredKg-weightKg)/(units.weight==='lbs'?LB_KG:1)).toFixed(1):'',units:units.weight,teen,name:answers[0].trim()});
  $('nav').hidden=true;$('#status').textContent=ticket?'Your profile is saved for your coach.':'Preview · Your answers are only shown here.';
  $('form .next').textContent='Explore coaching plans';$('form .next').disabled=false;
  $('h1').focus();window.scrollTo(0,0);

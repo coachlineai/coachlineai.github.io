@@ -1,5 +1,5 @@
 import {renderJourney} from './journey.js';
-import {nutritionEstimate} from './nutrition.js';
+import {nutritionEstimate,macroTargets,formatTarget} from './nutrition.js?v=goals1';
 const $=s=>document.querySelector(s);
 const api='https://kvpngwwaemdjwchslcov.supabase.co/rest/v1/rpc/';
 const key='sb_publishable_Ls2Da1rHiPIT8VR-9RbSGw_FkS_ofgL';
@@ -31,18 +31,18 @@ function daily(view){
  const model=data.profile&&nutritionEstimate(data.profile);
  const targets=model?.intakeAt(data.profile.pace||0)||[];
  const show=!!model&&model.canShowIntake(targets);
- const target=(f=1)=>[...new Set(targets.map(v=>Math.round(v*f).toLocaleString()))].join('–');
+ const macros=show?macroTargets({...data.profile,goal:data.goal},targets):[];
  const box=card(view);box.classList.add('nutrition-card');
  const bar=el(box,'div',null,'journey-heading');el(bar,'h2','Daily nutrition');btn(bar,'Log a meal',()=>openMeal(day),'soft');
  const eaten=meals.reduce((sum,e)=>sum+e.kcal,0);
  const hero=el(box,'div',null,'calorie-line');
- const number=el(hero,'div');el(number,'small','Calories eaten');el(number,'strong',eaten.toLocaleString());el(number,'span',show?'of '+target()+' kcal target':'kcal logged');
+ const number=el(hero,'div');el(number,'small','Calories eaten');el(number,'strong',eaten.toLocaleString());el(number,'span',show?'of '+formatTarget(targets)+' kcal target':'kcal logged');
  const baseTarget=targets[0];
  if(show){const ring=el(hero,'div',null,'kcal-ring');ring.style.setProperty('--fill',Math.min(100,eaten/baseTarget*100)+'%');ring.setAttribute('aria-hidden','true');el(ring,'b','kcal');}
  const g=el(box,'div',null,'macro-cards');
- for(const [k,label,f] of [['protein','Protein',.25/4],['carbs','Carbs',.5/4],['fat','Fat',.25/9]]){
+ for(const [k,label] of [['protein','Protein'],['carbs','Carbs'],['fat','Fat']]){
   const tile=el(g,'div',null,'macro '+k), value=meals.reduce((sum,e)=>sum+Number(e.macros?.[k]||0),0);
-  el(tile,'small',label);el(tile,'strong',Number(value.toFixed(1))+' g');if(show)el(tile,'span','of '+target(f)+' g');
+  el(tile,'small',label);el(tile,'strong',Number(value.toFixed(1))+' g');if(macros.length)el(tile,'span','of '+formatTarget(macros.map(row=>row[k]))+' g');
  }
  el(box,'p',meals.length+' meals logged · '+burn.reduce((sum,e)=>sum+e.kcal,0).toLocaleString()+' active kcal logged','nutri-footer');
 }
