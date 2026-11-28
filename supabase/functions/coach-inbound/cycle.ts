@@ -17,6 +17,17 @@ export function routineClock(zone: string | null, now = new Date()) {
   const meal=hour<5?'overnight':hour<11?'Breakfast':hour<15?'Lunch':hour<17?'Snack':'Dinner';
   return {day:get('year')+'-'+get('month')+'-'+get('day'),weekday:get('weekday'),time:get('hour')+':'+get('minute'),meal};
 }
+export function dailyAccountability(clock: ReturnType<typeof routineClock>, zone: string | null, rows: any[], plan: string) {
+  if (!clock) return null;
+  const today = rows.filter(row => (row.workout_date || routineClock(zone, new Date(row.created_at))?.day) === clock.day);
+  const meals = ['Breakfast','Lunch','Snack','Dinner'];
+  const loggedMeals = meals.filter(slot => today.some(row =>
+    (row.kind === 'meal_done' && row.body === slot) || (row.kind === 'meal_log' && row.meal_nutrients?.slot === slot)));
+  const scheduled = today.find(row => row.kind === 'workout_schedule')?.body
+    || plan.split('\n').find(line => line.startsWith(clock.weekday + ':'))?.slice(clock.weekday.length + 1).trim();
+  const workoutLogged = today.some(row => row.kind === 'workout_done' || row.kind === 'burn');
+  return {date:clock.day, mealPeriod:clock.meal, loggedMeals, scheduledWorkout:scheduled || null, workoutLogged};
+}
 export async function activity(db:Database,id:string,key:string,kind:string,body:string,extra:Record<string,unknown>={}){
   await read(db.from('client_activity').upsert({client_id:id,event_key:key,kind,body,...extra},{onConflict:'client_id,event_key',ignoreDuplicates:true}));
 }

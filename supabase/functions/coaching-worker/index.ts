@@ -81,8 +81,10 @@ async function messages(j:any,c:any,style:any){
   if(j.kind==='reply')return j.input.dashboard?[]:[say('coach',j.input.message)];
   if(j.kind==='friday'){
     const age=modelProfile(c).age;
-    const photo=age!==null&&age>=18?' If you’d like a photo comparison, send a fully clothed photo captioned PROGRESS. I’ll compare it with your earlier photos, and your trainer can view it.':'';
-    return [say('friday','Friday check-in! How did meal prep and training go this week? Reply CHECKIN with what felt easier, what got in the way, and how your energy felt.'+photo)];
+    const prompt=age!==null && age>=18
+      ? 'Friday progress check-in 📸 Send a fully clothed progress photo with PROGRESS in the caption. Your trainer can view it. Prefer to check in by text? Reply CHECKIN with how your meals and workouts went.'
+      : 'Friday check-in! Reply CHECKIN with one workout win and how your meals went this week. What should we adjust for next week?';
+    return [say('friday',prompt)];
   }
   if(j.kind==='starter'||j.kind==='revise')return await makePlans(j,c,style);
   throw Error('Unknown job');
