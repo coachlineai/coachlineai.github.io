@@ -11,7 +11,7 @@ test('verified sandbox client receives meals from the saved profile, workouts, a
   const job={id:1,job_key:'starter',kind:'starter',client_id:'client',cursor_index:0,input:{}};
   const db={from(table){
     const q={
-      select(){return q},eq(){return q},in(){return q},order(){return q},limit(){return {data:[]}},
+      select(){return q},is(){return q},eq(){return q},in(){return q},order(){return q},limit(){return {data:[]}},
       update(values){stored.push(values);return q},upsert(row){plans.push(row);return {data:null}},
       single(){return {data:table==='coach_client_intake'?client:table==='coach_preview_sessions'?{phone_line:null,published_style:{}}:{id:1}}}
     };return q;
@@ -30,6 +30,6 @@ test('verified sandbox client receives meals from the saved profile, workouts, a
   assert.deepEqual(deliveries.map(d=>d.from_number),['test-line']);
   assert.deepEqual(plans.map(p=>[p.kind,p.body]),[['meal','Monday: Rice and beans'],['workout','Monday: Easy strength, 30 minutes']]);
   assert.match(deliveries[0].content,/all set, Sam/);assert.match(deliveries[0].content,/🍽️ First meal idea\n• Rice and beans/);
-  assert.match(deliveries[0].content,/Easy strength/);assert.match(deliveries[0].content,/PLAN OK/);
+  assert.match(deliveries[0].content,/Easy strength/);assert.match(deliveries[0].content,/PLAN OK/);assert.match(deliveries[0].content,/BEFORE in the caption/);
   assert.equal(deliveries[0].content.split('progress/#access=test-only').length,2);assert.equal(stored.at(-1).state,'done');
 });

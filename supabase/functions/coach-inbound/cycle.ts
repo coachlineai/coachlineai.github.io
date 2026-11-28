@@ -1,13 +1,21 @@
 export const consentCopy='Want personalized plans and weekly check-ins? Google Gemini processes your questionnaire, any check-in photos you choose to share, and workout screenshots. Your trainer can view the messages and uploads. Reply COACH ON to agree or COACH OFF anytime to turn this off.';
 type Database = any;
 export async function read(query:any){const r=await query;if(r.error)throw r.error;return r.data;}
-export const profileFields='client_key,creator_id,phone,first_name,sex,birth_date,workouts,coaching_goal,coaching_motivation,coaching_barrier,height_cm,weight_kg,target_weight_kg,weekly_pace_lb,workout_styles,session_length,food_allergies,other_food_allergy,has_trainer,referral_source,tried_calorie_apps,tried_fitness_apps,photo_saved_at,photo_skipped_at,voice_imessage,coaching_processing_consent_at,coaching_paused,completed_at';
+export const profileFields='routine_zone,photo_requested_at,client_key,creator_id,phone,first_name,sex,birth_date,workouts,coaching_goal,coaching_motivation,coaching_barrier,height_cm,weight_kg,target_weight_kg,weekly_pace_lb,workout_styles,session_length,food_allergies,other_food_allergy,has_trainer,referral_source,tried_calorie_apps,tried_fitness_apps,photo_saved_at,photo_skipped_at,voice_imessage,coaching_processing_consent_at,coaching_paused,completed_at';
 export function modelProfile(row:any){
-  const {client_key,creator_id,phone,photo_saved_at,photo_skipped_at,voice_imessage,coaching_processing_consent_at,coaching_paused,completed_at,birth_date,...answers}=row;
+  const {client_key,creator_id,phone,photo_requested_at,photo_saved_at,photo_skipped_at,voice_imessage,coaching_processing_consent_at,coaching_paused,completed_at,birth_date,...answers}=row;
   const today=new Date().toISOString().slice(0,10);
   const age=birth_date?Number(today.slice(0,4))-Number(birth_date.slice(0,4))-Number(today.slice(5)<birth_date.slice(5)):null;
   if(age===null || age<18)for(const k of ['target_weight_kg','weekly_pace_lb','weight_kg','height_cm'])delete answers[k];
   return {...answers,age};
+}
+export function routineClock(zone: string | null, now = new Date()) {
+  if(!zone)return null;
+  const parts=new Intl.DateTimeFormat('en-US',{timeZone:zone,weekday:'long',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(now);
+  const get=(key:string)=>parts.find(p=>p.type===key)?.value||'';
+  const hour=Number(get('hour'));
+  const meal=hour<5?'overnight':hour<11?'Breakfast':hour<15?'Lunch':hour<17?'Snack':'Dinner';
+  return {day:get('year')+'-'+get('month')+'-'+get('day'),weekday:get('weekday'),time:get('hour')+':'+get('minute'),meal};
 }
 export async function activity(db:Database,id:string,key:string,kind:string,body:string,extra:Record<string,unknown>={}){
   await read(db.from('client_activity').upsert({client_id:id,event_key:key,kind,body,...extra},{onConflict:'client_id,event_key',ignoreDuplicates:true}));
@@ -47,11 +55,20 @@ export async function captureCycle(db:Database,c:any,text:string,media:string,ha
     if(/^(progress|check[ -]?in|burn|workout done|allergies:)\b/i.test(text) || (!text&&media&&(c.photo_saved_at||c.photo_skipped_at)))return consentCopy;
     return false;
   }
+  const mealDone=!media && text.match(/^(?:i (?:ate|finished|had) (?:my )?(breakfast|lunch|snack|dinner)|(breakfast|lunch|snack|dinner) (?:done|finished))[.! ]*$/i);
+  if(mealDone){
+    const word=(mealDone[1]||mealDone[2]).toLowerCase(), slot=word[0].toUpperCase()+word.slice(1);
+    const day=routineClock(c.routine_zone)?.day;
+    await activity(db,id,day?'task:'+day+':'+slot:'meal-done:'+handle,'meal_done',slot,{workout_date:day||null});
+    await job(db,id,'reply:'+handle,'reply',{message:slot+' checked off. To log nutrition too, send a photo captioned LOG MEAL.'});
+    return true;
+  }
   const latest=async(kinds:string[])=>(await read(db.from('client_activity').select('kind,created_at,id').eq('client_id',id).in('kind',kinds).order('id',{ascending:false}).limit(1)))[0];
   const tag=(word:string)=>new RegExp('^'+word+'(?:\\b|$)','i').test(text);
   const done=/^(?:(?:workout|session|run|leg day) (?:is )?(?:done|complete|finished)|done|(?:i(?:’ve|'ve)? )?(?:just )?(?:finished|completed|wrapped up) (?:my |the |today.s |a )?(?:workout|run|training|session|leg day|upper body workout|lower body workout))(?: today)?[.!✅💪🏽\s]*$/iu.test(text);
   if(!media && done){
-    await activity(db,id,'in:'+handle,'workout_done',text);
+    const day=routineClock(c.routine_zone)?.day;
+    await activity(db,id,day?'task:'+day+':Workout':'in:'+handle,'workout_done',text,{workout_date:day||null});
     await job(db,id,'done:'+handle,'reply',{message:'Workout logged. Send your fitness-app workout screenshot with BURN in the caption so I can log the active calories shown for that session.'});
     return true;
   }

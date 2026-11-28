@@ -490,6 +490,8 @@ async function finishSetup(){
    if(!ticket)return;
  const response=await fetch(endpoint+'finish_coach_intake',{method:'POST',headers,body:JSON.stringify({ticket,client_name:answers[0].trim(),client_sex:answers[1],weekly:answers[2],dob:answers[3],referral:answers[4],calorie_apps:answers[5]==='Yes',fitness_apps:answers[6]==='Yes',height:+heightCm.toFixed(3),weight:+weightKg.toFixed(5),has_trainer:answers[10]==='Yes',goal:answers[11],target_kg:isChangeGoal()?+desiredKg.toFixed(5):null,weekly_lb:isChangeGoal()?paceLb:null,barrier:answers[16],styles:[...selections.workouts],session_length:answers[18],allergies:[...selections.allergies],other_food:selections.allergies.has('Other food allergy')?otherAllergy.trim():null,motivation:answers[20]})});
  if(!response.ok||await response.json()!==true)throw Error();
+ const zone=Intl.DateTimeFormat().resolvedOptions().timeZone;
+ if(zone)await fetch(endpoint+'set_client_routine_zone',{method:'POST',headers,body:JSON.stringify({ticket,zone,onboarding:true})}).catch(()=>{});
  void attachPageClick();
   });
   back.disabled=false;btn.hidden=false;showSummary();

@@ -1,6 +1,7 @@
 import {db} from './supabase-client.js';
 
 const titles={
+  meal_done:'Meal completed',workout_schedule:'Workout rescheduled',
   client_status:'Reported activity',dashboard:'Dashboard link',joined:'Onboarding', client:'Client', coach:'AI coach', meal:'Meal plan', meal_log:'Meal logged', workout:'Workout plan',
   friday:'Friday check-in', review:'Coach feedback', progress:'Progress photo', checkin_note:'Client check-in',
   workout_done:'Workout completed', burn:'Workout calories', burn_file:'Tracker screenshot',
@@ -52,7 +53,7 @@ export async function openCoachingFeed(client){
     const header=element('header','');
     header.append(element('strong',titles[a.kind]||'Activity'),element('time',time(a.created_at)));
     card.append(header,element('p',a.body));
-    if(a.kind==='burn'&&a.workout_date)card.append(element('small','Workout date · '+a.workout_date));
+    if(['burn','workout_schedule'].includes(a.kind)&&a.workout_date)card.append(element('small','Workout date · '+a.workout_date));
     if(a.asset){
       const button=element('button',a.kind==='progress'?'View progress photo':'View workout screenshot');
       button.type='button';

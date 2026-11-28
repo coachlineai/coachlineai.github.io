@@ -43,20 +43,71 @@ function daily(view){
  btn(box,'Log a meal',()=>openMeal(day)); el(box,'p','You can also text a food photo with LOG MEAL for an estimate.','muted');
 }
 const days=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
+const slots=[['Breakfast','Morning'],['Lunch','Midday'],['Snack','Afternoon'],['Dinner','Evening']];
+function routine(view,day,scope='All'){
+ const box=card(view);el(box,'h3','Daily checklist');
+ function dayPlan(kind){
+  const weekly=rows(kind).filter(e=>eventDay(e)<=day).at(-1)?.body||'';
+  const prefix=days[date(day).getDay()]+':';
+  return weekly.split('\n').find(x=>x.trim().toLowerCase().startsWith(prefix.toLowerCase()))?.trim().slice(prefix.length).trim()||'';
+ }
+ const meal=dayPlan('meal');
+ const workout=rows('workout_schedule',day).at(-1)?.body||dayPlan('workout');
+ if(day===today()&&tab==='Today'){
+  const settings=el(box,'details');el(settings,'summary','Daily text reminders');el(settings,'p','Breakfast at 8 AM, lunch at noon, snack at 3 PM, dinner at 6 PM, and a workout check at 8 PM in your local time.');
+  btn(settings,data.reminders?'Turn reminders off':'Turn reminders on',async e=>{
+   const b=e.currentTarget;b.disabled=true;
+   try{
+    if(!preview&&!await rpc('set_routine_reminders',{enabled:!data.reminders}))throw Error();
+    data.reminders=!data.reminders;render();
+   }catch{b.disabled=false;feedback.textContent='Couldn’t save reminder preferences. Refresh and try again.';}
+  });
+ }
+ const feedback=el(box,'p','','muted');feedback.setAttribute('role','status');
+ function task(label,detail,checked){
+  const row=el(box,'div',null,'routine-row');
+  const copy=el(row,'div');el(copy,'strong',label);if(detail)el(copy,'small',detail);
+  const button=btn(row,checked?'✓ Done':'Mark done',async()=>{
+   button.disabled=true;
+   try{
+    if(preview)data.events.push({kind:label==='Workout'?'workout_done':'meal_done',at:new Date().toISOString(),day,body:label});
+    else if(!await rpc('check_client_task',{day,task:label}))throw Error();
+    if(preview)render();else await refresh();
+   }catch{feedback.textContent='Couldn’t save that check. Try again.';button.disabled=false;}
+  });
+  button.setAttribute('aria-label',label+(checked?' completed':' · Mark done'));button.disabled=checked||day>today()||day<shift(today(),-90);
+ }
+ if(scope!=='Workouts')for(const [slot,period] of slots){
+  const item=meal.split('|').map(x=>x.trim()).find(x=>x.toLowerCase().startsWith(slot.toLowerCase()+':'));
+  task(slot,period+(item?' · '+item.slice(slot.length+1).trim():''),rows('meal_done',day).some(e=>e.body===slot)||rows('meal_log',day).some(e=>e.macros?.slot===slot));
+ }
+ if(scope!=='Meals'){
+  const checked=rows('workout_done',day).length>0||rows('burn',day).length>0;
+  if(workout && /^rest(?: day)?[.! ]*$/i.test(workout))el(box,'p','Rest day');
+  else if(workout||checked)task('Workout',workout,checked);
+  else el(box,'p','Your training session will appear here when your coach shares a plan.','muted');
+  if(workout&&!checked&&day<=today()&&day>=shift(today(),-7)&&!preview){
+   const more=el(box,'details');el(more,'summary','Missed this session?');
+   const label=el(more,'label','Which day works better?');const pick=el(label,'input');pick.type='date';pick.min=shift(today(),1);pick.max=shift(today(),14);pick.value=pick.min;
+   btn(more,'Swap sessions',async e=>{const b=e.currentTarget;b.disabled=true;try{if(!await rpc('swap_client_workouts',{original:day,destination:pick.value}))throw Error();selected=pick.value;tab='Calendar';await refresh();}catch{feedback.textContent='Choose a future day with a scheduled session or rest day.';b.disabled=false;}});
+  }
+ }
+}
 function plan(view,kind,day){
  const seq=rows(kind).filter(e=>local(new Date(e.at))<=day),latest=seq.at(-1), box=card(view);
  el(box,'h3',kind==='meal'?'Meal plan':'Workout plan');
  if(!latest){el(box,'p','No plan shared by this date.','muted');return;}
  const weekday=days[date(day).getDay()];
  const dailyLine=latest.body.split('\n').find(line=>line.trim().toLowerCase().startsWith(weekday.toLowerCase()+':'));
- if(dailyLine)el(box,'p',dailyLine.trim().slice(weekday.length+1).trim(),'copy');
+ const override=kind==='workout'?rows('workout_schedule',day).at(-1)?.body:null;
+ if(override||dailyLine)el(box,'p',override||dailyLine.trim().slice(weekday.length+1).trim().replaceAll(' | ','\n'),'copy');
  el(box,'small','Plan shared '+fmt(local(new Date(latest.at)),{month:'short',day:'numeric',year:'numeric'}),'date');
  if(dailyLine){const more=el(box,'details');el(more,'summary','Full weekly plan');el(more,'p',latest.body,'copy');}
  else el(box,'p',latest.body,'copy');
  const history=el(box,'details');el(history,'summary','Plan history ('+seq.length+')');
  for(const e of [...seq].reverse()){el(history,'p',fmt(local(new Date(e.at)),{month:'short',day:'numeric',year:'numeric'}),'date');el(history,'p',e.body,'copy');}
 }
-const labels={client_status:'Reported activity',progress:'Progress photo',meal_log:'Meal logged',workout_done:'Workout completed',burn:'Workout calories',checkin_note:'Your check-in',review:'Coach feedback',friday:'Friday check-in',meal:'Meal plan updated',workout:'Workout plan updated'};
+const labels={workout_schedule:'Rescheduled workout',meal_done:'Meal completed',client_status:'Reported activity',progress:'Progress photo',meal_log:'Meal logged',workout_done:'Workout completed',burn:'Workout calories',checkin_note:'Your check-in',review:'Coach feedback',friday:'Friday check-in',meal:'Meal plan updated',workout:'Workout plan updated'};
 function photo(view,eventId){
  const b=btn(view,eventId?'View progress photo':'View starting photo',async()=>{
   b.disabled=true;
@@ -96,26 +147,26 @@ function calendar(view){
   if(data.events.some(e=>eventDay(e)===s))el(b,'i',null,'marker');
  }
  const bar=el(view,'div',null,'controls');el(bar,'h2',fmt(selected,{weekday:'short',month:'short',day:'numeric'}));const label=el(bar,'label','Show');const pick=el(label,'select');for(const f of ['All','Meals','Workouts'])el(pick,'option',f);pick.value=filter;pick.onchange=()=>{filter=pick.value;render()};
- if(filter!=='Workouts')plan(view,'meal',selected);if(filter!=='Meals')plan(view,'workout',selected);
- el(view,'h2','Logged that day');timeline(view,data.events.filter(e=>eventDay(e)===selected&&(filter==='Meals'?['meal_log']:filter==='Workouts'?['burn','workout_done']:['meal_log','burn','workout_done','review','checkin_note']).includes(e.kind)));
+ routine(view,selected,filter);if(filter!=='Workouts')plan(view,'meal',selected);if(filter!=='Meals')plan(view,'workout',selected);
+ el(view,'h2','Logged that day');timeline(view,data.events.filter(e=>eventDay(e)===selected&&(filter==='Meals'?['meal_log','meal_done']:filter==='Workouts'?['burn','workout_done','workout_schedule']:['workout_schedule','meal_done','meal_log','burn','workout_done','review','checkin_note']).includes(e.kind)));
 }
 function render(){
  const view=$('#view');view.replaceChildren();$('#section').textContent=tab;
  for(const b of document.querySelectorAll('[data-tab]'))b.setAttribute('aria-current',b.dataset.tab===tab?'page':'false');
  if(!data)return;
  const link=$('#message');link.hidden=!/^\+[1-9]\d{7,14}$/.test(data.phone||'');if(!link.hidden)link.href='sms:'+data.phone;
- if(tab==='Today'){el(view,'p',fmt(today(),{weekday:'long',month:'long',day:'numeric'}),'date');el(view,'h1',data.name?'Today, '+data.name:'Today');if(data.adult)daily(view);
- if(data.goal)el(view,'p','Your goal · '+data.goal,'muted');plan(view,'workout',today());plan(view,'meal',today());}
+ if(tab==='Today'){el(view,'p',fmt(today(),{weekday:'long',month:'long',day:'numeric'}),'date');el(view,'h1',data.name?'Today, '+data.name:'Today');if(data.adult)daily(view);routine(view,today());
+ if(data.goal)el(view,'p','Your goal · '+data.goal,'muted');if(data.profile)el(view,'p','From onboarding · '+data.profile.heightCm+' cm · '+data.profile.weightKg+' kg','muted');plan(view,'workout',today());plan(view,'meal',today());}
  else if(tab==='Calendar'){el(view,'h1','Calendar');calendar(view);}
- else{el(view,'h1','Progress');if(data.baseline&&data.adult)photo(card(view),null);timeline(view,data.events);}
+ else{el(view,'h1','Progress');if(data.profile){const profile=card(view);el(profile,'h3','Onboarding measurements');el(profile,'p',data.profile.heightCm+' cm · '+data.profile.weightKg+' kg');if(data.goal)el(profile,'small',data.goal);}if(data.baseline&&data.adult)photo(card(view),null);timeline(view,data.events);}
 }
 const form=$('dialog form');function openMeal(day){form.reset();form.elements.day.value=day;form.elements.day.max=today();form.querySelector('p').textContent='';entry=crypto.randomUUID();$('#meal').showModal();}
 $('#cancel').onclick=()=>$('#meal').close();
-form.onsubmit=async ev=>{ev.preventDefault();const f=new FormData(form),body={entry,meal:f.get('meal').trim(),day:f.get('day')};
+form.onsubmit=async ev=>{ev.preventDefault();const f=new FormData(form),body={entry,meal:f.get('meal').trim(),day:f.get('day'),slot:f.get('slot')||null};
  for(const k of ['calories','protein','carbs','fat'])body[k]=Number(f.get(k));
  const save=form.querySelector('.primary');save.disabled=true;
  try{if(preview)data.events.push({kind:'meal_log',at:new Date().toISOString(),day:body.day,body:body.meal,kcal:body.calories,macros:body});
- else if(!await rpc('log_client_meal',body))throw Error();
+ else if(!await rpc('log_client_routine_meal',body))throw Error();
  $('#meal').close();if(!preview)await refresh();render();
  }catch{form.querySelector('p').textContent='Couldn’t save this meal. Check the entry or text PROGRESS for a fresh link.';}finally{save.disabled=false;}
 };
@@ -124,6 +175,8 @@ async function refresh(){
  try{
   if(!valid.test(token||''))throw Error('link');
   const d=await rpc('read_client_progress',{});if(!d)throw Error('link');
+  const zone=Intl.DateTimeFormat().resolvedOptions().timeZone;
+  if(zone&&d.zone!==zone)await rpc('set_client_routine_zone',{zone}).catch(()=>false);
   data=d;$('#status').textContent='';render();
  }catch(err){data=null;$('#message').hidden=true;$('#meal').close();render();$('#status').textContent=err.message==='link'?'Text PROGRESS to your Coachline number for a fresh private link.':'Couldn’t load your dashboard. Check your connection and refresh.';}
  finally{loading=false;}
