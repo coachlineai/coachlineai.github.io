@@ -5,10 +5,12 @@ import {test} from 'node:test';
 import vm from 'node:vm';
 
 const source=readFileSync(new URL('../supabase/functions/coach-inbound/index.ts',import.meta.url),'utf8');
-const script=stripTypeScriptTypes(source.replace(/^import .*;$/gm,''));
+const photoSource=readFileSync(new URL('../supabase/functions/coach-inbound/photo-check.ts',import.meta.url),'utf8');
+const script=stripTypeScriptTypes((photoSource+'\n'+source).replace(/^import .*;$/gm,'').replaceAll('export ',''));
+
 const sender='+12025550101', line='+12025550102';
 
-async function greeting({service='iMessage',stage='onboarding',failIndicators=false,failSend=false,processingMs=0,declineTyping=false,content='What’s up, Kenny?',duplicateGreeting=false,check,starterState='done',baseline=false,media='',uploadFails=false,age=30,photoConsent=true}={}) {
+async function greeting({service='iMessage',stage='onboarding',failIndicators=false,failSend=false,processingMs=0,declineTyping=false,content='What’s up, Kenny?',duplicateGreeting=false,check,starterState='done',baseline=false,media='',uploadFails=false,age=30,photoConsent=true,detected='front',missing=['front','back','side']}={}) {
   const calls=[];
   let sentBody;
   let handle;
@@ -18,16 +20,17 @@ async function greeting({service='iMessage',stage='onboarding',failIndicators=fa
     from(table){
       const q={select(){return q},eq(){return q},is(){return q},update(values){if(values.photo_saved_at)calls.push('saved photo');return q},
         maybeSingle(){return {data:table==='coaching_jobs'?{state:starterState,attempts:0,next_at:new Date().toISOString()}:{creator_id:'gateway',phone_line:line}}},
-        single(){return {data:table==='coach_client_intake'?{client_key:'client',creator_id:'enrolled-trainer',first_name:'Keith',photo_consent_at:photoConsent?'accepted':null,coaching_paused:false,completed_at:new Date().toISOString(),coaching_processing_consent_at:'test'}:{published_style:{}}}}
+        single(){return {data:table==='coach_client_intake'?{client_key:'client',creator_id:'enrolled-trainer',first_name:'Keith',photo_consent_version:photoConsent?'progress-photos-v2':null,photo_consent_at:photoConsent?'accepted':null,coaching_paused:false,completed_at:new Date().toISOString(),coaching_processing_consent_at:'test'}:{published_style:{}}}}
       };
       return q;
     },
     rpc(name){
-      return {data:{client_baseline_step:baseline?{introduced:true,prompt:'Send your starting photo with BEFORE for your AI coach and Kenny.'}:null,claim_setup_greeting:!duplicateGreeting,claim_client_phone_turn:'claimed',issue_client_progress_link:'example',client_message_owner:'creator',pilot_client_ready:false,coach_has_paid_access:false,
+      if(name==='save_coach_photo_view')calls.push('saved '+detected);
+      return {data:{coach_photo_set:{key:'starting',missing},save_coach_photo_view:{result:'saved',missing:missing.filter(v=>v!==detected)},client_baseline_step:baseline?{introduced:true,prompt:'Your illustrated photo guide: https://coachlineai.github.io/photo-guide/ — send FRONT, BACK or SIDE for Kenny.'}:null,claim_setup_greeting:!duplicateGreeting,claim_client_phone_turn:'claimed',issue_client_progress_link:'example',client_message_owner:'creator',pilot_client_ready:false,coach_has_paid_access:false,
         attributed_client_message_gate:{stage,age:baseline?30:undefined,ready:true,first:true,invite:'example'}}[name]};
     }
   };
-  const ctx=vm.createContext({read:async r=>(await r).data,profileFields:'*',modelProfile:()=>({age}),photoPermissionLink:async()=> 'Review photo permission in your onboarding link.',generate:async parts=>({message:'Gemini '+JSON.parse(parts[0].text).intent}),createClient:()=>db,Buffer,Response,AbortSignal,console:{warn(){},info(){}},
+  const ctx=vm.createContext({crypto,read:async r=>{const result=await r;if(result.error)throw Error();return result.data},profileFields:'*',modelProfile:()=>({age}),photoPermissionLink:async()=> 'Review photo permission in your onboarding link.',generate:async parts=>parts[0].inlineData?{view:detected,reason:detected==='invalid'?'framing':'ok',facing:'left'}:({message:'Gemini '+JSON.parse(parts[0].text).intent}),createClient:()=>db,Buffer,Response,AbortSignal,console:{warn(){},info(){}},
     performance:{now:()=>clock},setTimeout:(fn,ms)=>{calls.push('wait '+ms); clock+=ms; fn();},
     pilotTurn:async(db,owner,phone,style,handle,caption,media,send)=>{clock+=processingMs; if(content==='done')return false; await send('Your plan'); return true;},
     Deno:{env:{get:()=>undefined},serve:fn=>handle=fn},fetch:async(url,options)=>{
@@ -113,26 +116,28 @@ test('checkout also coalesces a quick second hello before typing or sending',asy
   assert.deepEqual((await greeting({stage:'payment',duplicateGreeting:true})).calls,[]);
 });
 
-test('returning client with a missing baseline gets the text request for greetings, skip, and plan attempts',async()=>{
-  for(const content of ['Hey','SKIP','my plan','done','workout plan']){
+test('returning client with a missing baseline gets the illustrated guide for greetings and setup questions',async()=>{
+  for(const content of ['Hey','my plan','done','workout plan']){
     await greeting({content,stage:'coach',baseline:true,check:body=>{
-      assert.match(body,/starting photo with BEFORE for your AI coach and Kenny/);
+      assert.match(body,/illustrated photo guide/);
       assert.doesNotMatch(body,/dashboard|run for Monday/);
     }});
   }
 });
 
-test('only a successfully stored, explicitly labeled attachment completes the baseline',async()=>{
-  const base={stage:'coach',baseline:true,media:'fixture',content:'BEFORE'};
-  const saved=await greeting({...base,check:body=>assert.match(body,/starting photo is saved/)});
-  assert.ok(saved.calls.includes('enrolled-trainer/client/before'));
-  assert.ok(saved.calls.includes('saved photo'));
-  const failed=await greeting({...base,uploadFails:true,check:body=>assert.match(body,/couldn’t save/)});
-  assert.ok(!failed.calls.includes('saved photo'));
-  const untagged=await greeting({...base,content:'',check:body=>assert.match(body,/resend it with BEFORE/)});
-  assert.ok(!untagged.calls.includes('saved photo'));
+test('photo submissions validate orientation and save only new matching views',async()=>{
+  const base={stage:'coach',baseline:true,media:'fixture',content:'FRONT'};
+  const saved=await greeting({...base,check:body=>assert.match(body,/Saved your front view.*back, side/)});
+  assert.ok(saved.calls.includes('saved front'));
+  for(const [args,pattern] of [[{detected:'back'},/looks like a back/],[{detected:'invalid'},/Step back/],[{missing:['back','side']},/already saved/],[{uploadFails:true},/couldn’t finish saving/],[{content:''},/resend it with FRONT/]]){
+    const result=await greeting({...base,...args,check:body=>assert.match(body,pattern)});
+    assert.ok(!result.calls.some(call=>call.startsWith('saved ')));
+  }
+  await greeting({...base,content:'SIDE',detected:'side',missing:['side'],check:body=>assert.match(body,/All three starting photos are saved/)});
 });
-
+test('skipping the guide invites ordinary coaching questions',async()=>{
+  await greeting({stage:'coach',baseline:true,content:'skip',check:body=>assert.match(body,/like to ask about your training or meals/)});
+});
 test('teen and unknown ages cannot receive an AI coaching or payment reply',async()=>{
   for(const age of [17,null])for(const stage of ['payment','coach']){
     await greeting({stage,age,check:body=>assert.match(body,/adults 18 and older/)});

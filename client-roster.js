@@ -72,7 +72,9 @@ export async function liveRoster(owner,preview){
         if(!res.ok || !res.headers.get('content-type')?.includes('application/pdf'))throw Error();
         blob=await res.blob();
       }else{
-        const {data,error}=await db.storage.from('client-progress').download(owner+'/'+id+'/before');
+        const file=await db.rpc('creator_start_photo',{client:id});
+        if(file.error||!file.data)throw Error();
+        const {data,error}=await db.storage.from('client-progress').download(file.data);
         if(error)throw error;blob=data;
       }
       if(!dialog.open||!loading.isConnected||run!==generation)return;

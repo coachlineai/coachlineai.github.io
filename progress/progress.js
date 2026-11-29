@@ -1,4 +1,4 @@
-import {renderJourney,renderPhotoGallery} from './journey.js?v=photos2';
+import {renderJourney,renderPhotoGallery} from './journey.js?v=views3';
 import {nutritionEstimate,macroTargets,formatTarget} from './nutrition.js?v=goals1';
 const $=s=>document.querySelector(s);
 const api='https://kvpngwwaemdjwchslcov.supabase.co/rest/v1/rpc/';

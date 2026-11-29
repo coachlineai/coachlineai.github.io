@@ -31,12 +31,20 @@ async function makePlans(j:any,c:any,style:any){
   const history=await read(db.from('client_activity').select('kind,body,kcal,created_at').eq('client_id',c.client_key).in('kind',['checkin_note','workout_done','review','burn','allergies']).order('id',{ascending:false}).limit(16));
   const adult=profile.age!==null&&profile.age>=18;
   const parts:any[]=[{text:JSON.stringify({profile,currentPlans:prior,recent:history,checkIn:j.input.note||''})}];
-  if(adult&&j.input.asset){
-    const current=await read(db.from('client_activity').select('id').eq('client_id',c.client_key).eq('kind','progress').eq('asset',j.input.asset).single());
-    const previous=await read(db.from('client_activity').select('asset,created_at').eq('client_id',c.client_key).eq('kind','progress').lt('id',current.id).order('id',{ascending:false}).limit(1));
-    if(c.photo_saved_at)parts.push({text:'Starting photo shared '+c.photo_saved_at},await image(c,c.creator_id+'/'+c.client_key+'/before'));
-    if(previous[0])parts.push({text:'Previous check-in '+previous[0].created_at},await image(c,previous[0].asset));
-    parts.push({text:'Current check-in photo'},await image(c,j.input.asset));
+  if(adult && j.input.photoSet && c.photo_consent_version==='progress-photos-v2' && c.photo_consent_at){
+    const fetchSet=(key:string)=>read(db.from('client_activity').select('photo_view,photo_facing,asset').eq('client_id',c.client_key).eq('photo_set',key));
+    const current=await fetchSet(j.input.photoSet);
+    const priorSets=await read(db.from('client_activity').select('photo_set').eq('client_id',c.client_key)
+      .lt('photo_set',j.input.photoSet).not('photo_view','is',null).order('photo_set',{ascending:false}).limit(1));
+    const priorKey=priorSets[0]?.photo_set||'starting';
+    const earlier=await fetchSet(priorKey);
+    for(const now of current){
+      const previous=earlier.find((row:any)=>row.photo_view===now.photo_view);
+      if(!previous || (now.photo_view==='side' && (!now.photo_facing || now.photo_facing!==previous.photo_facing)))continue;
+      parts.push({text:'Earlier '+priorKey+' '+now.photo_view},await image(c,previous.asset),
+        {text:'Current '+j.input.photoSet+' '+now.photo_view},await image(c,now.asset));
+    }
+    parts.push({text:'Compare only paired matching views. Mention uncertainty from lighting, stance and clothing. If there are no comparable pairs, say so. Do not estimate body fat, muscle gained, fat lost or health from appearance.'});
   }
   const needsAllergies=(!profile.food_allergies?.length||profile.food_allergies.includes('I’m not sure'))&&!prior.allergies;
   const guidance=[
@@ -79,9 +87,10 @@ async function messages(j:any,c:any,style:any){
   if(j.kind==='read_burn')return await readBurn(j,c);
   if(j.kind==='reply')return j.input.dashboard?[]:[say('coach',j.input.message)];
   if(j.kind==='friday'){
+    if(!c.photo_consent_at || c.photo_consent_version!=='progress-photos-v2')return [say('friday','Friday check-in! You can text me about your week. To share three progress photos, review the guide and permission first. https://coachlineai.github.io/photo-guide/\n'+await photoPermissionLink(db,c.client_key))];
     const age=modelProfile(c).age;
     const prompt=age!==null && age>=18
-      ? 'Friday progress check-in 📸 Send a fully clothed progress photo with PROGRESS in the caption. Your trainer can view it. Prefer to check in by text? Reply CHECKIN with how your meals and workouts went.'
+      ? 'Friday check-in! Your three-view guide: https://coachlineai.github.io/photo-guide/ — send one photo at a time with FRONT, BACK or SIDE. Try the same side as last time. You can also ask a question or reply CHECKIN with how your week went.'
       : 'Friday check-in! Reply CHECKIN with one workout win and how your meals went this week. What should we adjust for next week?';
     return [say('friday',prompt)];
   }
@@ -123,7 +132,7 @@ async function process(j:any){
     const needsPhoto=(modelProfile(c).age ?? 0)>=18 && !c.photo_saved_at;
     const invitation=j.job_key==='dashboard-baseline-invite';
     const introduction=(needsPhoto || !c.photo_consent_at) && j.job_key==='starter';
-    if((invitation && !needsPhoto) || (needsPhoto && (j.input?.routine || j.kind==='friday' || j.kind==='revise'))){
+    if((invitation && !needsPhoto) || (needsPhoto && (j.input?.routine || j.kind==='revise'))){
       await update({state:'done',lease:null});
       return;
     }
@@ -162,8 +171,8 @@ async function process(j:any){
     if(introduction || invitation){
       const step=await read(db.rpc('client_baseline_step',{client:c.client_key}));
       if(!step){await update({state:'queued',lease:null,next_at:new Date(Date.now()+60000)});return;}
-      const hello='Hey'+(c.first_name?' '+c.first_name:'')+'! I’m '+(step.trainer?'the AI coach for '+step.trainer:'your AI fitness coach')+'. I have your onboarding answers. I’ll use them to guide your meals and training, and you can ask me questions here.';
-      batch=[say('coach',introduction?hello:c.photo_consent_at?step.prompt:await photoPermissionLink(db,c.client_key))];
+      const hello='Hey'+(c.first_name?' '+c.first_name:'')+'! I’m '+(step.trainer?'the AI coach for '+step.trainer:'your AI fitness coach')+'. I have your onboarding answers. I’ll use them to guide your meals and training, and you can ask me questions here. Here’s your illustrated photo guide: https://coachlineai.github.io/photo-guide/';
+      batch=[say('coach',introduction?hello:c.photo_consent_version==='progress-photos-v2' && c.photo_consent_at?step.prompt:'Your photo guide: https://coachlineai.github.io/photo-guide/\n\n'+await photoPermissionLink(db,c.client_key))];
     }else{
       batch=j.messages||await messages(j,c,coach.published_style);
       if(!j.messages){

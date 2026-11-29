@@ -14,3 +14,9 @@ test('latest twelve photos across all weeks, all earlier photos available in arc
  assert.equal(galleryItems({events:[],baseline:false},day).total,0);
  assert.equal(galleryItems({events:events.slice(0,12)},day).items.length,12);
 });
+
+test('starting and weekly views sort front, back, side, including sets submitted out of order',()=>{
+ const events=['side','front','back'].flatMap((photoView,i)=>['starting','2026-11-27'].map((photoSet,j)=>({id:i*2+j+1,kind:'progress',photoView,photoSet,at:(j?'2026-11-28':'2026-11-22')+'T09:00:00Z'})));
+ const gallery=galleryItems({events,baseline:true,baselineAt:'2026-11-22'},day);
+ assert.equal(gallery.total,6);assert.deepEqual(gallery.items.map(x=>x.view),['front','back','side','front','back','side']);
+});

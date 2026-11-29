@@ -389,7 +389,7 @@ const steps=[
  ['Which food allergies should your coach plan around?','Select all that apply. You can add a food that isn’t listed.',[]],
  ['What would you most like to accomplish?','Choose what matters most to you day to day.',motivations.map((v,i)=>[v,['🥗','☀️','💪','🧘'][i]] )],
  ['Your plan preview','',[]],
- ['Progress photos','Your starting photo is required for personalized meal and workout plans. After your introduction, your coach will ask for it in Messages.',[]]
+ ['Progress photos','Your starting set includes front, back and side views. Your coach will text you an illustrated guide after your introduction. You can ask questions while the set is pending.',[]]
 ];
 const answers=['','','','','','','','continue','height','weight','','','','confirm','pace','features','','','','','','preview'];let index=reviewOnly?consentStep:3,busy=false,blocked=false,commitBirthday;
 function fadeInStep() {
@@ -423,8 +423,8 @@ function render(){
    const label=document.createElement('label');label.className='option';
    const box=document.createElement('input');box.type='checkbox';box.checked=Boolean(answers[consentStep]);
    const copy=document.createElement('span');
-   copy.textContent='I agree to Coachline storing my starting and Friday progress photos. '+(assignedTrainer==='your assigned fitness trainer'?'My assigned fitness trainer':assignedTrainer)+' can view them, and Google Gemini can process them to compare my progress.';
-   box.onchange=()=>{answers[consentStep]=box.checked?'progress-photos-v1':'';$('form .next').disabled=!box.checked;};
+   copy.textContent='I agree to Coachline storing my front, back and side photos for my starting set and Friday check-ins. '+(assignedTrainer==='your assigned fitness trainer'?'My assigned fitness trainer':assignedTrainer)+' can view them, and Google Gemini can process them to compare my progress.';
+   box.onchange=()=>{answers[consentStep]=box.checked?'progress-photos-v2':'';$('form .next').disabled=!box.checked;};
    label.append(box,copy);fields.append(label);
    const detail=document.createElement('p');detail.textContent='Fitted workout clothes are fine. You can keep your face out of the picture. You can leave setup before paying or text PHOTOS OFF later to withdraw permission for future photo use.';fields.append(detail);
  }
