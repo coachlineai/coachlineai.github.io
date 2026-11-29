@@ -1,8 +1,6 @@
 import {setupCreatorVoice} from './creator-voice.js';
 import {db} from './supabase-client.js';
 import {voiceWave,startAudioEngine} from './voice-wave.js';
-import qrCode from './vendor/coach-qr.js';
-import {phoneNumber} from './profile-render.js';
 const choices = {
   tone: ['Personalities · Select any combination', 'Motivating', 'Serious', 'Funny', 'Playful roast'],
   emoji: ['Emoji use', 'None', 'Light', 'Expressive'],
@@ -20,29 +18,13 @@ function openStorage() {
     request.onerror = () => reject(request.error);
   });
 }
-export async function initCoach(owner, phone) {
+export async function initCoach(owner) {
   const root = document.querySelector('#coach-view');
   const $ = selector => root.querySelector(selector);
   const status = $('#coach-status');
   const data = {styleNotes:'', greetingExample:'', tone:['Motivating'], emoji:'Light', adjust:choices.adjust[1], text:greetings.text[0], call:greetings.call[0], consent:false, audio:null};
   let objectUrl, recorder, database, saving = false;
   const save = $('#save-coach'), publish = $('#publish-coach');
-  const number = phoneNumber(phone);
-  function showNumber(number) {
-  if (number) {
-    const destination = 'sms:' + number;
-    const code = qrCode(0, 'M');
-    code.addData(destination);
-    code.make();
-    $('#coach-qr').innerHTML = code.createSvgTag({cellSize:6, margin:24, scalable:true});
-    $('#coach-message').href = destination;
-    $('#coach-number').textContent = number;
-    $('#coach-contact').hidden = false;
-  } else {
-    $('#coach-no-number').hidden = false;
-  }
-  }
-  showNumber(number);
   let pilot=false;
   root.inert = true;
   try {
@@ -81,26 +63,10 @@ export async function initCoach(owner, phone) {
     $('#coach-api-test').hidden=false;
     pilot=true;
     publish.textContent='Publish coaching style';
-    if(result.phoneLine) showNumber(result.phoneLine);
     displayHistory(result.history);
     if(!result.geminiConfigured) $('#coach-test-status').textContent='Gemini setup is pending.';
   }
   initPreview().catch(()=>{});
-  $('#coach-connect-phone').onclick=async event=>{
-    const button=event.currentTarget;
-    button.disabled=true;
-    try {
-      await invokePreview({action:'connectPhone'});
-      $('#coach-test-status').textContent='Private phone test connected. Text the coach from your registered test phone.';
-    } catch(e){$('#coach-test-status').textContent=e.message;}
-    finally{button.disabled=false;}
-  };
-  $('#coach-check-line').onclick=async()=>{
-    try {
-      const result=await invokePreview({action:'checkLine'});
-      $('#coach-test-status').textContent='Sendblue verified your test phone: '+result.service;
-    } catch(e){$('#coach-test-status').textContent=e.message;}
-  };
   $('#coach-test-form').onsubmit=async event=>{
     event.preventDefault();
     const button=event.currentTarget.querySelector('button'), input=$('#coach-test-message');
@@ -250,6 +216,6 @@ export async function initCoach(owner, phone) {
   }
   save.onclick = () => persist(false);
   publish.onclick = () => persist(true);
-  $('#keep-testing').onclick = () => {$('#coach-next').hidden = true; (number ? $('#coach-message') : $('#coach-no-number a')).focus();};
+  $('#keep-testing').onclick = () => {$('#coach-next').hidden = true; $('#coach-contact a').focus();};
   refreshVoice(); render();
 }

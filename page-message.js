@@ -1,5 +1,9 @@
 import {SUPABASE_URL,PUBLISHABLE_KEY} from './supabase-client.js';
 
+export function clientJoinPath(slug) {
+  return './join.html?coach=' + encodeURIComponent(slug);
+}
+
 // Reuse the lead on this browser so reopening Messages or tapping the number
 // and the main button does not count the same visit twice.
 export function wirePageMessage(doc,slug,displayName){
@@ -19,7 +23,7 @@ export function wirePageMessage(doc,slug,displayName){
     else localStorage.setItem(key,id);
   }catch{/* The link still works when storage is unavailable. */}
   for(const link of links){
-    link.href='./join.html?coach='+encodeURIComponent(slug);
+    link.href=clientJoinPath(slug);
     link.addEventListener('click',()=>{
       try { localStorage.setItem('coachline-last-page-click',id); } catch {}
       fetch(SUPABASE_URL+'/rest/v1/rpc/record_creator_page_click',{

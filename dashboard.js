@@ -1,37 +1,14 @@
-import {showCreatorContact} from './creator-contact.js';
+import {showCreatorContact} from './creator-contact.js?v=clienttest1';
 import {startCoachingCounts} from './coaching-feed.js?v=pilot8';
 import {initSettings, showSettingsTab} from './settings.js?v=delete1';
-import qrCode from './vendor/coach-qr.js';
-import {phoneNumber} from './profile-render.js';
+import {renderClientTest} from './client-test.js';
 import {db,requireUser,accountPage,publicLink,protectRestoredPage} from './supabase-client.js';
-import { initCoach } from './coach.js?v=creatorvoice1';
+import { initCoach } from './coach.js?v=clienttest1';
 import {initBilling} from './billing.js?v=planoffer1';
 import { initIncome } from './income.js?v=pilot8';
 import { showClients } from './clients.js?v=coaching2';
 const $=s=>document.querySelector(s);let user,page,profile;
 function node(tag,text){const n=document.createElement(tag);n.textContent=text;return n;}
-function renderMessageCard(rawPhone) {
-  const card = $('#phone');
-  const number = phoneNumber(rawPhone);
-  if (!number) {
-    const setup = node('a', 'View AI coach setup');
-    setup.href = '#coach';
-    card.replaceChildren(setup);
-    return;
-  }
-  const destination = 'sms:' + number;
-  const code = qrCode(0, 'M');
-  code.addData(destination);
-  code.make();
-  const graphic = node('div', '');
-  graphic.setAttribute('role', 'img');
-  graphic.setAttribute('aria-label', 'Scan to message your coach');
-  graphic.innerHTML = code.createSvgTag({cellSize: 6, margin: 24});
-  const message = node('a', 'Message my coach');
-  message.href = destination;
-  message.className = 'primary';
-  card.replaceChildren(graphic, message);
-}
 let playbook;
 function routeDashboard() {
   if (!profile) return;
@@ -71,10 +48,15 @@ if(recovery.data==='verify_email'){
  const verify=node('button','Verify email to unlock your photo and 3D avatar');$('#notice').replaceChildren(verify);
  verify.onclick=async()=>{verify.disabled=true;const {error}=await db.auth.signInWithOtp({email:user.email,options:{shouldCreateUser:false,emailRedirectTo:new URL('./dashboard.html',location.href).href}});verify.textContent=error?'Try sending the verification email again':'Open the link in your email to unlock your media';verify.disabled=!error;};
 }
-void showCreatorContact(db, $('#creator-contact'));const [ownedPage, result] = await Promise.all([
+const [ownedPage, result] = await Promise.all([
   accountPage(),
   db.from('profiles').select('full_name').eq('id', user.id).single()
 ]);
 page = ownedPage;
-const {data:aiLine}=await db.rpc('editor_ai_line',{page:page.id});
-if(result.error)throw result.error;profile=result.data;$('h1').textContent='Welcome back, '+profile.full_name;renderMessageCard(aiLine);$('#queue').textContent='No connected conversations yet.';initSettings(user,profile);startCoachingCounts();const updateIncome=initIncome();initBilling(user,updateIncome);initCoach(user.id,aiLine);routeDashboard();document.body.classList.remove('locked');}}catch(e){$('#notice').textContent=e.message;document.body.classList.remove('locked');document.querySelectorAll('[data-open],[data-copy]').forEach(b=>b.disabled=true);}
+const published = await db.from('published_pages').select('slug').eq('page_id', page.id).maybeSingle();
+const slug = published.data?.slug;
+for (const selector of ['#phone', '#coach-contact']) {
+  renderClientTest($(selector), slug, Boolean(published.error));
+}
+void showCreatorContact(db, $('#creator-contact'), slug);
+if(result.error)throw result.error;profile=result.data;$('h1').textContent='Welcome back, '+profile.full_name;$('#queue').textContent='No connected conversations yet.';initSettings(user,profile);startCoachingCounts();const updateIncome=initIncome();initBilling(user,updateIncome);initCoach(user.id);routeDashboard();document.body.classList.remove('locked');}}catch(e){$('#notice').textContent=e.message;document.body.classList.remove('locked');document.querySelectorAll('[data-open],[data-copy]').forEach(b=>b.disabled=true);}
