@@ -78,6 +78,7 @@ async function load(){
     throw Error('Text your coach for your current pilot checkout link.');
   }else if(ticket||offer){
     const result=await billing('prices');
+    if(result.reviewPhotos){location.replace('./onboarding/#review='+encodeURIComponent(ticket)+'&next=plans');return;}
     const messages=document.querySelector('#messages');
     const hasLine=/^\+[1-9]\d{7,14}$/.test(result.coachPhone);
     if(hasLine)messages.href='sms:'+result.coachPhone;

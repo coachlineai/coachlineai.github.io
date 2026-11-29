@@ -7,7 +7,7 @@ import vm from 'node:vm';
 const load=file=>readFileSync(new URL('../supabase/functions/coaching-worker/'+file,import.meta.url),'utf8');
 async function runStarter(saved){
   const indicators=[],deliveries=[],requests=[],stored=[],plans=[];
-  const client={client_key:'client',creator_id:'creator',phone:'test-recipient',first_name:'Sam',photo_saved_at:saved?new Date().toISOString():null,sex:'Male',birth_date:'1994-04-03',completed_at:'2026-11-26',coaching_processing_consent_at:'2026-11-26',coaching_paused:false,food_allergies:['Peanuts'],workout_styles:['Free weights'],session_length:'30 minutes'};
+  const client={client_key:'client',creator_id:'creator',phone:'test-recipient',first_name:'Sam',photo_consent_at:'2026-11-26',photo_saved_at:saved?new Date().toISOString():null,sex:'Male',birth_date:'1994-04-03',completed_at:'2026-11-26',coaching_processing_consent_at:'2026-11-26',coaching_paused:false,food_allergies:['Peanuts'],workout_styles:['Free weights'],session_length:'30 minutes'};
   const job={id:1,job_key:saved?'after-baseline':'starter',kind:'starter',client_id:'client',cursor_index:0,input:{}};
   const db={from(table){
     const q={

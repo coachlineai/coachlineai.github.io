@@ -1,9 +1,9 @@
 export const consentCopy='Want personalized plans and weekly check-ins? Google Gemini processes your questionnaire, any check-in photos you choose to share, and workout screenshots. Your trainer can view the messages and uploads. Reply COACH ON to agree or COACH OFF anytime to turn this off.';
 type Database = any;
 export async function read(query:any){const r=await query;if(r.error)throw r.error;return r.data;}
-export const profileFields='routine_zone,photo_requested_at,client_key,creator_id,phone,first_name,sex,birth_date,workouts,coaching_goal,coaching_motivation,coaching_barrier,height_cm,weight_kg,target_weight_kg,weekly_pace_lb,workout_styles,session_length,food_allergies,other_food_allergy,has_trainer,referral_source,tried_calorie_apps,tried_fitness_apps,photo_saved_at,photo_skipped_at,voice_imessage,coaching_processing_consent_at,coaching_paused,completed_at';
+export const profileFields='photo_consent_at,routine_zone,photo_requested_at,client_key,creator_id,phone,first_name,sex,birth_date,workouts,coaching_goal,coaching_motivation,coaching_barrier,height_cm,weight_kg,target_weight_kg,weekly_pace_lb,workout_styles,session_length,food_allergies,other_food_allergy,has_trainer,referral_source,tried_calorie_apps,tried_fitness_apps,photo_saved_at,photo_skipped_at,voice_imessage,coaching_processing_consent_at,coaching_paused,completed_at';
 export function modelProfile(row:any){
-  const {client_key,creator_id,phone,photo_requested_at,photo_saved_at,photo_skipped_at,voice_imessage,coaching_processing_consent_at,coaching_paused,completed_at,birth_date,...answers}=row;
+  const {photo_consent_at,client_key,creator_id,phone,photo_requested_at,photo_saved_at,photo_skipped_at,voice_imessage,coaching_processing_consent_at,coaching_paused,completed_at,birth_date,...answers}=row;
   const today=new Date().toISOString().slice(0,10);
   const age=birth_date?Number(today.slice(0,4))-Number(birth_date.slice(0,4))-Number(today.slice(5)<birth_date.slice(5)):null;
   if(age===null || age<18)for(const k of ['target_weight_kg','weekly_pace_lb','weight_kg','height_cm'])delete answers[k];
@@ -137,4 +137,10 @@ export async function captureCycle(db:Database,c:any,text:string,media:string,ha
   await activity(db,id,type+'-file:'+hash,burn?'burn_file':'progress',note|| (burn?'Shared a workout screenshot.':'Shared a progress photo.'),{asset:path});
   await job(db,id,type+':'+hash,type==='burn'?'read_burn':'revise',{asset:path,note,hash,checkin:open?request.id:null});
   return true;
+}
+
+export async function photoPermissionLink(db:Database,client:string){
+  const ticket=await read(db.rpc('photo_review_ticket',{client}));
+  if(!ticket)throw Error('Photo permission link unavailable');
+  return 'Before sharing a progress photo, please review who can see it and give permission here. Your existing onboarding answers are saved.\nhttps://coachlineai.github.io/onboarding/#review='+encodeURIComponent(ticket);
 }

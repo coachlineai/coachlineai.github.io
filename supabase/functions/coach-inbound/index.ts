@@ -1,6 +1,6 @@
 import {exerciseDemos, visualInstructions, mealVisualReply} from './visuals.ts';
 import {pilotTurn} from './pilot-chat.ts';
-import {generate,consentCopy, activity, captureCycle, dailyAccountability, routineClock, currentPlans, modelProfile, profileFields, read} from './cycle.ts';
+import {generate,consentCopy, activity, captureCycle, dailyAccountability, routineClock, currentPlans, modelProfile, profileFields, photoPermissionLink, read} from './cycle.ts';
 import { Buffer } from 'node:buffer';
 import { createClient } from 'npm:@supabase/supabase-js@2.49.8';
 import { formatCoachText, trainerInstructions } from './trainer.ts';
@@ -271,7 +271,7 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
   if (intake.stage==='busy') return new Response(null,{status:503});
   const greeting=!media && /^(hey|hi|hello|yo|what[’']?s up)(?: coach|, [\p{L} '-]{1,50})?[!.? ]*$/iu.test(caption);
   if (intake.stage==='onboarding' || intake.stage==='payment') {
-    const row=await db.from('coach_client_intake').select('client_key,coaching_paused').eq('creator_id',pilot.creator_id).eq('phone',sender).single();
+    const row=await db.from('coach_client_intake').select('client_key,coaching_paused,birth_date,photo_consent_at').eq('creator_id',pilot.creator_id).eq('phone',sender).single();
     if(row.error)return new Response(null,{status:503});
     if(row.data.coaching_paused)return done();
     if(greeting){
@@ -280,7 +280,11 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
       if(!claim.data)return done();
     }
     await acknowledge(sender,pilot.phone_line,m.service);
-    if(intake.stage==='payment'){
+    const adultProfile=(modelProfile(row.data).age ?? 0)>=18;
+    if(intake.stage==='payment' && !adultProfile){
+      await sendCoachMessages(sender,pilot.phone_line,'Coachline AI coaching is for adults 18 and older.','');return done();
+    }
+    if(intake.stage==='payment' && row.data.photo_consent_at){
       try{
         const handled=await pilotTurn(db,pilot.creator_id,sender,pilot.published_style,m.message_handle,caption,media,
           (text,photo)=>sendCoachMessages(sender,pilot.phone_line,text,'',photo));
@@ -295,9 +299,10 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
       if(off.error)return new Response(null,{status:503});
     }
     const setup = intake.stage==='onboarding';
-    const link = 'https://coachlineai.github.io/' + (setup?'onboarding/#':'plans.html#intake=') + intake.invite;
+    const review=!setup && !row.data.photo_consent_at;
+    const link = 'https://coachlineai.github.io/' + (setup?'onboarding/#':review?'onboarding/#review=':'plans.html#intake=') + intake.invite+(review?'&next=plans':'');
     const intent=!media && completionText(caption)?'completion':greeting?'greeting':/\b(price|pricing|cost|pay|plans?)\b/i.test(caption)?'pricing':/\blink\b/i.test(caption)?'link':'setup';
-    const message=!media && /^voice (on|yes|off)$/i.test(caption)?'Your coach replies by text. Here’s your personal link.':await setupReply(intake.stage,intent,Boolean(intake.first));
+    const message=setup?'Welcome to Coachline. Open your personal setup link to confirm you’re 18 or older and get started.':review?'Your profile is saved. Please review your progress photo permission before choosing a plan.':!media && /^voice (on|yes|off)$/i.test(caption)?'Your coach replies by text. Here’s your personal link.':await setupReply(intake.stage,intent,Boolean(intake.first));
     try {
       await sendCoachMessages(sender,pilot.phone_line,message+'\n\n'+link+'\n\nI’ll text you here when your plan is ready.','');
     } catch {
@@ -321,7 +326,31 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
     catch{return body+'\n\nText MY PLAN for your dashboard.';}
   }
   const profile=client.data;
-  const adult=profile.birth_date ? (modelProfile(profile).age ?? 0)>=18 : intake.age>=18;
+  const adult=(modelProfile(profile).age ?? 0)>=18;
+  if(!adult){
+    if(!media && /^coach off$/i.test(caption)){
+      const off=await db.rpc('record_coaching_consent',{client:profile.client_key,handle:m.message_handle,enabled:false});
+      if(off.error)return new Response(null,{status:503});
+      return done();
+    }
+    await sendCoachMessages(sender,pilot.phone_line,'Coachline AI coaching is for adults 18 and older.','');
+    return done();
+  }
+  if(!media && /^photos off[.!]?$/i.test(caption)){
+    const updated=await db.from('coach_client_intake').update({photo_consent_at:null,photo_consent_version:null}).eq('client_key',profile.client_key);
+    if(updated.error)return new Response(null,{status:503});
+    await sendCoachMessages(sender,pilot.phone_line,'Progress photo permission is off. To review it again, text READY.','');
+    return done();
+  }
+  if(!profile.photo_consent_at && (media || !/^coach (on|off)$/i.test(caption))){
+    const claim=await db.rpc('claim_client_phone_turn',{owner_id:pilot.creator_id,sender,inbound_handle:m.message_handle,question_text:media?'[Attachment withheld pending permission]':caption});
+    if(claim.error || claim.data==='busy')return new Response(null,{status:503});
+    if(claim.data!=='claimed')return done();
+    const notice=await photoPermissionLink(db,profile.client_key);
+    await sendCoachMessages(sender,pilot.phone_line,notice,'');
+    await read(db.from('coach_phone_turns').update({state:'accepted',answer:'Shared the photo permission form.'}).eq('handle',m.message_handle));
+    return done();
+  }
   const photoTag=/^before(?: photo)?[.!]?$/i.test(caption);
   const skipPhoto=/^skip[.!]?$/i.test(caption);
   let baseline=null;
@@ -330,7 +359,7 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
     if(result.error)return new Response(null,{status:503});
     baseline=result.data;
   }
-  const setupMessage=!media && (greeting || completionText(caption) || skipPhoto ||
+  const setupMessage=!media && (greeting || /^ready[.!]?$/i.test(caption) || completionText(caption) || skipPhoto ||
     /\b(?:(?:my|the|a|weekly|personalized) (?:meal|workout|training|nutrition) plan|(?:show|send|change|adjust|revise) (?:me )?my (?:meals|workouts|plan))\b/i.test(caption) ||
     /^(?:my plan|meal plan|workout plan|plan ok|sounds good|yes|what[’']?s next|let.s do it)[.!? ]*$/i.test(caption));
   if(photoTag || (baseline && (setupMessage || !caption && media || /^progress\b/i.test(caption) && media))){

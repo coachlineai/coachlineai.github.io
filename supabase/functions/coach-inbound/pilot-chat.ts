@@ -22,7 +22,7 @@ export async function startPilot(db:any,ticket:string,phone:string,line:string,s
   if(!pilotTester(phone))return {error:'This number needs to be added as a Coachline pilot tester.',status:403};
   const c=await read(db.from('coach_client_intake').select(profileFields+',issued_at').eq('invite',ticket).eq('phone',phone).single());
   const age=modelProfile(c).age;
-  if(!c.completed_at||c.coaching_paused||age===null||age<13||Date.parse(c.issued_at)+2*ttl<=Date.now())return {error:'Text your coach for a fresh personal setup link.',status:403};
+  if(!c.completed_at||c.coaching_paused||age===null||age<18||!c.photo_consent_at||Date.parse(c.issued_at)+2*ttl<=Date.now())return {error:'Text your coach for a fresh personal setup link.',status:403};
   const started=await read(db.from('client_activity').select('id').eq('client_id',c.client_key).eq('event_key','pilot-welcome:'+c.issued_at).maybeSingle());
   if(started)return await session(db,c)?{line}:{error:'This coaching demo has ended.',status:403};
   const welcome=await reply(c,style,{firstTurn:true});
@@ -38,7 +38,7 @@ export async function startPilot(db:any,ticket:string,phone:string,line:string,s
 export async function pilotTurn(db:any,owner:string,phone:string,style:any,handle:string,caption:string,media:string,send:(s:string,photo?:string)=>Promise<any>){
   if(!pilotTester(phone))return false;
   const c=await read(db.from('coach_client_intake').select(profileFields+',issued_at').eq('creator_id',owner).eq('phone',phone).single());
-  if(c.coaching_paused)return true;
+  if(c.coaching_paused || (modelProfile(c).age ?? 0)<18 || !c.photo_consent_at)return false;
   const active=await session(db,c);
   if(!active)return false;
   if(/^coach off$/i.test(caption)){
