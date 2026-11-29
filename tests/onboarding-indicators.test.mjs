@@ -8,25 +8,26 @@ const source=readFileSync(new URL('../supabase/functions/coach-inbound/index.ts'
 const script=stripTypeScriptTypes(source.replace(/^import .*;$/gm,''));
 const sender='+12025550101', line='+12025550102';
 
-async function greeting({service='iMessage',stage='onboarding',failIndicators=false,failSend=false,processingMs=0,declineTyping=false,content='What’s up, Kenny?',duplicateGreeting=false,check,starterState='done'}={}) {
+async function greeting({service='iMessage',stage='onboarding',failIndicators=false,failSend=false,processingMs=0,declineTyping=false,content='What’s up, Kenny?',duplicateGreeting=false,check,starterState='done',baseline=false,media='',uploadFails=false}={}) {
   const calls=[];
   let sentBody;
   let handle;
   let clock=0;
   const db={
+    storage:{from(){return {async upload(path){calls.push(path);return {error:uploadFails?'upload failed':null}},async info(){return {error:'missing'}}}}},
     from(table){
-      const q={select(){return q},eq(){return q},update(){return q},
+      const q={select(){return q},eq(){return q},is(){return q},update(values){if(values.photo_saved_at)calls.push('saved photo');return q},
         maybeSingle(){return {data:table==='coaching_jobs'?{state:starterState,attempts:0,next_at:new Date().toISOString()}:{creator_id:'gateway',phone_line:line}}},
-        single(){return {data:table==='coach_client_intake'?{coaching_paused:false,completed_at:new Date().toISOString(),coaching_processing_consent_at:'test'}:{published_style:{}}}}
+        single(){return {data:table==='coach_client_intake'?{client_key:'client',creator_id:'enrolled-trainer',first_name:'Keith',coaching_paused:false,completed_at:new Date().toISOString(),coaching_processing_consent_at:'test'}:{published_style:{}}}}
       };
       return q;
     },
     rpc(name){
-      return {data:{claim_setup_greeting:!duplicateGreeting,claim_client_phone_turn:'claimed',issue_client_progress_link:'example',client_message_owner:'creator',pilot_client_ready:false,coach_has_paid_access:false,
-        attributed_client_message_gate:{stage,ready:true,first:true,invite:'example'}}[name]};
+      return {data:{client_baseline_step:baseline?{introduced:true,prompt:'Send your starting photo with BEFORE for your AI coach and Kenny.'}:null,claim_setup_greeting:!duplicateGreeting,claim_client_phone_turn:'claimed',issue_client_progress_link:'example',client_message_owner:'creator',pilot_client_ready:false,coach_has_paid_access:false,
+        attributed_client_message_gate:{stage,age:baseline?30:undefined,ready:true,first:true,invite:'example'}}[name]};
     }
   };
-  const ctx=vm.createContext({read:async r=>(await r).data,profileFields:'*',generate:async parts=>({message:'Gemini '+JSON.parse(parts[0].text).intent}),createClient:()=>db,Response,AbortSignal,console:{warn(){},info(){}},
+  const ctx=vm.createContext({read:async r=>(await r).data,profileFields:'*',generate:async parts=>({message:'Gemini '+JSON.parse(parts[0].text).intent}),createClient:()=>db,Buffer,Response,AbortSignal,console:{warn(){},info(){}},
     performance:{now:()=>clock},setTimeout:(fn,ms)=>{calls.push('wait '+ms); clock+=ms; fn();},
     pilotTurn:async(db,owner,phone,style,handle,caption,media,send)=>{clock+=processingMs; if(content==='done')return false; await send('Your plan'); return true;},
     Deno:{env:{get:()=>undefined},serve:fn=>handle=fn},fetch:async(url,options)=>{
@@ -47,9 +48,10 @@ async function greeting({service='iMessage',stage='onboarding',failIndicators=fa
       return Response.json({status:'OK'});
     }});
   vm.runInContext(script,ctx);
+  vm.runInContext("loadPhoto=async()=>({inlineData:{mimeType:'image/jpeg',data:'YWJj'}})",ctx);
   const response=await handle(new Request('https://example.invalid',{method:'POST',
     headers:{'sb-signing-secret':'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'},
-    body:JSON.stringify({from_number:sender,to_number:line,is_outbound:false,service,content,message_handle:'first'})}));
+    body:JSON.stringify({from_number:sender,to_number:line,is_outbound:false,service,content,media_url:media,message_handle:'first'})}));
   if(check)check(sentBody);
   return {status:response.status,calls};
 }
@@ -109,4 +111,24 @@ test('slow replies get one wait notice before the answer and fast replies get no
 
 test('checkout also coalesces a quick second hello before typing or sending',async()=>{
   assert.deepEqual((await greeting({stage:'payment',duplicateGreeting:true})).calls,[]);
+});
+
+test('returning client with a missing baseline gets the text request for greetings, skip, and plan attempts',async()=>{
+  for(const content of ['Hey','SKIP','my plan','done','workout plan']){
+    await greeting({content,stage:'coach',baseline:true,check:body=>{
+      assert.match(body,/starting photo with BEFORE for your AI coach and Kenny/);
+      assert.doesNotMatch(body,/dashboard|run for Monday/);
+    }});
+  }
+});
+
+test('only a successfully stored, explicitly labeled attachment completes the baseline',async()=>{
+  const base={stage:'coach',baseline:true,media:'fixture',content:'BEFORE'};
+  const saved=await greeting({...base,check:body=>assert.match(body,/starting photo is saved/)});
+  assert.ok(saved.calls.includes('enrolled-trainer/client/before'));
+  assert.ok(saved.calls.includes('saved photo'));
+  const failed=await greeting({...base,uploadFails:true,check:body=>assert.match(body,/couldn’t save/)});
+  assert.ok(!failed.calls.includes('saved photo'));
+  const untagged=await greeting({...base,content:'',check:body=>assert.match(body,/resend it with BEFORE/)});
+  assert.ok(!untagged.calls.includes('saved photo'));
 });
