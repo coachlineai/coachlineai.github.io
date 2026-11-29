@@ -59,7 +59,7 @@ function graph(parent, values, unit, el) {
 }
 
 export function renderJourney(view, data, ui) {
-  const {el,btn,card,unit,setUnit,openWeight,loadPhoto,eventDay} = ui;
+  const {el,btn,card,unit,setUnit,openWeight} = ui;
   const chart=card(view); chart.classList.add('weight-card');
   const bar=el(chart,'div',null,'journey-heading');el(bar,'h2','Weight journey');
   const toggle=el(bar,'div',null,'unit-switch');toggle.setAttribute('aria-label','Weight units');
@@ -79,28 +79,51 @@ export function renderJourney(view, data, ui) {
     const history=el(chart,'details');el(history,'summary','Weigh-in history');
     for(const row of [...data.weights].reverse())el(history,'p',dayLabel(row.day,true)+' · '+weightLabel(row.kg,unit),'history-entry');
   }
+  renderPhotoGallery(view,data,ui,false);
+}
+
+export function fridayGroup(day) {
+  if (!day) return '';
+  const date = new Date(stamp(day));
+  date.setUTCDate(date.getUTCDate() - (date.getUTCDay()+2)%7);
+  return date.toISOString().slice(0,10);
+}
+
+export function galleryItems(data,eventDay,all=false) {
+  const items=data.events.filter(e=>e.kind==='progress')
+    .map(e=>({id:e.id,day:eventDay(e),at:e.at,label:'Check-in'}));
+  if(data.baseline)items.push({id:null,day:data.baselineAt,at:data.baselineAt||'',label:'Starting photo'});
+  items.sort((a,b)=>(b.day||'').localeCompare(a.day||'') || b.at.localeCompare(a.at) || (b.id||0)-(a.id||0));
+  return {total:items.length,items:all?items:items.slice(0,12)};
+}
+
+export function renderPhotoGallery(view,data,ui,all) {
+  const {card,el,btn,unit,eventDay,loadPhoto,openGallery,photoInvite}=ui;
   const gallery=card(view);gallery.classList.add('gallery-card');
-  const head=el(gallery,'div',null,'journey-heading');el(head,'h2','Progress photos');
-  const items=data.events.filter(e=>e.kind==='progress').map(e=>({id:e.id,day:eventDay(e),label:'Check-in'}));
-  if(data.baseline)items.unshift({id:null,day:data.baselineAt,label:'Starting photo'});
-  el(head,'small',items.length+' '+(items.length===1?'photo':'photos'));
-  if(!items.length)el(gallery,'p','Your starting photo and weekly check-ins will appear here.','muted');
-  if(items.length){
-    const grid=el(gallery,'div',null,'photo-grid');
-    const weights=new Map((data.weights||[]).map(w=>[w.day,w.kg]));
-    for(const item of items){
-      const tile=el(grid,'figure',null,'photo-tile');
-      const surface=el(tile,'button','Load photo','photo-surface');
-      const label=item.label+(item.day?' · '+dayLabel(item.day,true):'');
-      surface.setAttribute('aria-label','Open '+label);
-      const cap=el(tile,'figcaption');el(cap,'strong',item.label);if(item.day)el(cap,'small',dayLabel(item.day,true));
-      if(weights.has(item.day))el(cap,'small',weightLabel(weights.get(item.day),unit));
-      loadPhoto(surface,item.id,label);
+  const head=el(gallery,'div',null,'journey-heading');el(head,all?'h1':'h2',all?'All progress photos':'Progress photos');
+  const {total,items}=galleryItems(data,eventDay,all);
+  el(head,'small',total+' '+(total===1?'photo':'photos'));
+  if(!total)el(gallery,'p','Your starting photo and Friday check-ins will appear here.','muted');
+  photoInvite(gallery);
+  const weights=new Map((data.weights||[]).map(w=>[w.day,w.kg]));
+  let previous,grid;
+  for(const item of items){
+    const friday=fridayGroup(item.day);
+    if(friday!==previous){
+      const group=el(gallery,'section',null,'photo-week');
+      el(group,'h3',friday?'Week of Fri, '+dayLabel(friday,true):'Undated');
+      grid=el(group,'div',null,'photo-grid');previous=friday;
     }
+    const tile=el(grid,'figure',null,'photo-tile');
+    const surface=el(tile,'button','Load photo','photo-surface');
+    const label=[item.label,item.day&&dayLabel(item.day,true),weights.has(item.day)&&weightLabel(weights.get(item.day),unit)].filter(Boolean).join(' · ');
+    surface.setAttribute('aria-label','Open '+label);
+    el(tile,'figcaption',item.id===null?'Starting photo':dayLabel(item.day),'photo-caption');
+    loadPhoto(surface,item.id,label);
   }
-  if(/^\+[1-9]\d{7,14}$/.test(data.phone||'')){
+  if(!all && total>12)btn(gallery,'See all '+total+' photos',openGallery,'soft');
+  if(/^\+[1-9]\d{7,14}$/.test(data.phone||'') && (data.baseline||total||['skipped','asked','requested'].includes(data.photoInvite))){
     const link=el(gallery,'a','Add a photo in Messages','soft');
-    link.href='sms:'+data.phone+'?&body='+encodeURIComponent(data.baseline||items.length?'PROGRESS':'BEFORE');
-    el(gallery,'p','Attach a fully clothed photo. You and your trainer can view it.','muted');
+    link.href='sms:'+data.phone+'?&body='+encodeURIComponent(!data.baseline&&!total&&data.photoInvite!=='skipped'?'BEFORE':'PROGRESS');
   }
 }
