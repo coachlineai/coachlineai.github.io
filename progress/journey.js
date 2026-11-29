@@ -91,9 +91,12 @@ export function fridayGroup(day) {
 
 export function galleryItems(data,eventDay,all=false) {
   const items=data.events.filter(e=>e.kind==='progress')
-    .map(e=>({id:e.id,day:eventDay(e),at:e.at,label:'Check-in'}));
-  if(data.baseline)items.push({id:null,day:data.baselineAt,at:data.baselineAt||'',label:'Starting photo'});
-  items.sort((a,b)=>(b.day||'').localeCompare(a.day||'') || b.at.localeCompare(a.at) || (b.id||0)-(a.id||0));
+    .map(e=>({id:e.id,day:eventDay(e),at:e.at,set:e.photoSet,view:e.photoView,label:e.photoView?e.photoView[0].toUpperCase()+e.photoView.slice(1):'Check-in'}));
+  if(data.baseline && !items.some(i=>i.set==='starting'))items.push({id:null,day:data.baselineAt,at:data.baselineAt||'',label:'Starting photo'});
+  const week=item=>item.set==='starting'?fridayGroup(data.baselineAt||item.day):item.set||fridayGroup(item.day);
+  const order=['front','back','side'];
+  items.sort((a,b)=>week(b).localeCompare(week(a)) || Number(a.set==='starting')-Number(b.set==='starting') ||
+    (a.set && a.set===b.set ? order.indexOf(a.view)-order.indexOf(b.view):0) || (b.day||'').localeCompare(a.day||'') || b.at.localeCompare(a.at) || (b.id||0)-(a.id||0));
   return {total:items.length,items:all?items:items.slice(0,12)};
 }
 
@@ -107,22 +110,22 @@ export function renderPhotoGallery(view,data,ui,all) {
   const weights=new Map((data.weights||[]).map(w=>[w.day,w.kg]));
   let previous,grid;
   for(const item of items){
-    const friday=fridayGroup(item.day);
+    const friday=item.set==='starting'?'starting':item.set||fridayGroup(item.day);
     if(friday!==previous){
       const group=el(gallery,'section',null,'photo-week');
-      el(group,'h3',friday?'Week of Fri, '+dayLabel(friday,true):'Undated');
+      el(group,'h3',friday==='starting'?'Starting set':friday?'Week of Fri, '+dayLabel(friday,true):'Undated');
       grid=el(group,'div',null,'photo-grid');previous=friday;
     }
     const tile=el(grid,'figure',null,'photo-tile');
     const surface=el(tile,'button','Load photo','photo-surface');
     const label=[item.label,item.day&&dayLabel(item.day,true),weights.has(item.day)&&weightLabel(weights.get(item.day),unit)].filter(Boolean).join(' · ');
     surface.setAttribute('aria-label','Open '+label);
-    el(tile,'figcaption',item.id===null?'Starting photo':dayLabel(item.day),'photo-caption');
+    el(tile,'figcaption',item.view?item.label:item.id===null?'Starting photo':dayLabel(item.day),'photo-caption');
     loadPhoto(surface,item.id,label);
   }
   if(!all && total>12)btn(gallery,'See all '+total+' photos',openGallery,'soft');
   if(/^\+[1-9]\d{7,14}$/.test(data.phone||'') && total>0){
     const link=el(gallery,'a','Add a photo in Messages','soft');
-    link.href='sms:'+data.phone+'?&body=PROGRESS';
+    link.href='sms:'+data.phone+'?&body=PHOTO%20GUIDE';
   }
 }
