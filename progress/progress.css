@@ -64,3 +64,16 @@ aside{background:#f4f2f7}
 @media(max-width:380px){.macro{padding:9px}.weight-figure{padding:8px}.weight-summary{gap:4px}.photo-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 
 #mobile-message{display:none}@media(max-width:800px){#mobile-message:not([hidden]){display:inline-flex;align-items:center;min-height:44px;color:#514161;font-weight:700;text-decoration:none;font-size:.875rem}}
+
+.gallery-card .photo-week{margin:20px 0}
+.photo-week h3{font-size:1rem;font-weight:700;margin-bottom:8px}
+.photo-week .photo-grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:3px;margin:0}
+.photo-week .photo-tile{position:relative}
+.photo-week .photo-surface{width:100%;aspect-ratio:1;border-radius:4px}
+.photo-week .photo-caption{position:absolute;bottom:4px;right:4px;background:#19151ecc;color:white;border-radius:4px;padding:2px 5px;font-size:.75rem;pointer-events:none}
+.gallery-card>.soft{margin:8px 6px 0 0}
+.photo-invite{background:#f4f1f8;border-radius:16px;padding:16px;margin:12px 0}
+.photo-invite h3{margin:4px 0;font-size:1.1rem}
+.photo-invite p{margin:4px 0 10px}
+.photo-invite p:empty{display:none}
+.invite-actions{display:flex;flex-wrap:wrap;gap:8px}

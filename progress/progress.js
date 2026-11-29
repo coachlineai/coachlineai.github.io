@@ -1,4 +1,4 @@
-import {renderJourney} from './journey.js';
+import {renderJourney,renderPhotoGallery} from './journey.js?v=fridays1';
 import {nutritionEstimate,macroTargets,formatTarget} from './nutrition.js?v=goals1';
 const $=s=>document.querySelector(s);
 const api='https://kvpngwwaemdjwchslcov.supabase.co/rest/v1/rpc/';
@@ -8,7 +8,7 @@ const params=new URLSearchParams(location.hash.slice(1));
 let token=params.get('access');
 const preview=location.search==='?preview';
 try {
- if(token && valid.test(token)){sessionStorage.setItem('client-progress',token);history.replaceState(null,'',location.pathname+location.search);}
+ if(token && valid.test(token)){sessionStorage.setItem('client-progress',token);params.delete('access');history.replaceState(null,'',location.pathname+location.search+(params.has('view')?'#view='+encodeURIComponent(params.get('view')):''));}
  else if(!token)token=sessionStorage.getItem('client-progress');
 }catch{}
 const local=d=>[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
@@ -17,12 +17,18 @@ const date=s=>new Date(s+'T12:00:00');
 function shift(s,n){const d=date(s);d.setDate(d.getDate()+n);return local(d);}
 const fmt=(s,options)=>date(s).toLocaleDateString(undefined,options);
 const eventDay=e=>e.day||local(new Date(e.at));
-let selected=today(), tab=params.get('view')==='progress'?'Progress':params.get('view')==='calendar'?'Calendar':'Today',monthOpen=false,filter='All',data=null,entry=null,loading=false;
+let selected=today(), tab=tabFrom(params),monthOpen=false,filter='All',data=null,entry=null,loading=false;
 function el(parent,type,text,cls){const node=document.createElement(type);if(text!=null)node.textContent=text;if(cls)node.className=cls;parent.append(node);return node;}
 function btn(parent,text,action,cls='soft'){const b=el(parent,'button',text,cls);b.type='button';b.onclick=action;return b;}
 function card(parent){return el(parent,'section',null,'card');}
 async function rpc(name,args){const response=await fetch(api+name,{method:'POST',headers:{apikey:key,'Content-Type':'application/json'},cache:'no-store',body:JSON.stringify({ticket:token,...args})});if(!response.ok)throw Error('network');return response.json();}
-function go(value){tab=value;document.body.classList.remove('menu-open');$('#menu').setAttribute('aria-expanded','false');render();}
+function tabFrom(params){return ({progress:'Progress',calendar:'Calendar',photos:'Photos'})[params.get('view')]||'Today';}
+function go(value,push=true){
+ if(push && tab!==value)history.pushState(null,'',location.pathname+location.search+'#view='+value.toLowerCase());
+ tab=value;document.body.classList.remove('menu-open');$('#menu').setAttribute('aria-expanded','false');
+ render();window.scrollTo(0,0);
+}
+window.addEventListener('popstate',()=>go(tabFrom(new URLSearchParams(location.hash.slice(1))),false));
 $('#menu').onclick=()=>$('#menu').setAttribute('aria-expanded',String(document.body.classList.toggle('menu-open')));
 document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>go(b.dataset.tab));
 function rows(kind,day){return data.events.filter(e=>e.kind===kind&&(!day||eventDay(e)===day));}
@@ -174,17 +180,44 @@ function calendar(view){
  routine(view,selected,filter);if(filter!=='Workouts')plan(view,'meal',selected);if(filter!=='Meals')plan(view,'workout',selected);
  el(view,'h2','Logged that day');timeline(view,data.events.filter(e=>eventDay(e)===selected&&(filter==='Meals'?['meal_log','meal_done']:filter==='Workouts'?['burn','workout_done','workout_schedule']:['workout_schedule','meal_done','meal_log','burn','workout_done','review','checkin_note']).includes(e.kind)));
 }
+function photoInvite(parent){
+ if(!data.adult || data.baseline || data.events.some(e=>e.kind==='progress') || !['new','asked','requested'].includes(data.photoInvite))return;
+ const box=el(parent,'section',null,'photo-invite');
+ if(data.photoInvite==='requested'){
+  el(box,'strong',preview?'Preview · photo instructions requested':'Photo instructions requested');
+  el(box,'p','Send a fully clothed photo to your coach with BEFORE in the caption.');
+  return;
+ }
+ el(box,'small','Your AI coach');
+ el(box,'h3','Would you like to add a starting photo?');
+ el(box,'p','You and your trainer can look back at it during Friday check-ins.');
+ const actions=el(box,'div',null,'invite-actions');
+ const feedback=el(box,'p','','muted');feedback.setAttribute('role','status');
+ async function choose(choice){
+  for(const b of actions.children)b.disabled=true;
+  try{
+   const state=preview?(choice==='skip'?'skipped':'requested'):await rpc('client_photo_invite',{choice});
+   if(!state)throw Error();
+   data.photoInvite=state;render();
+  }catch{feedback.textContent='Couldn’t save your choice. Please try again.';for(const b of actions.children)b.disabled=false;}
+ }
+ btn(actions,'Text me the instructions',()=>choose('request'),'primary');
+ btn(actions,'Skip starting photo',()=>choose('skip'),'soft');
+}
 function render(){
  clearPhotos();const view=$('#view');view.replaceChildren();$('#section').textContent=tab;
- for(const b of document.querySelectorAll('[data-tab]'))b.setAttribute('aria-current',b.dataset.tab===tab?'page':'false');
+ for(const b of document.querySelectorAll('[data-tab]'))b.setAttribute('aria-current',b.dataset.tab===(tab==='Photos'?'Progress':tab)?'page':'false');
  if(!data){$('#mobile-message').hidden=true;return;}
  const link=$('#message');link.hidden=!/^\+[1-9]\d{7,14}$/.test(data.phone||'');const mobile=$('#mobile-message');mobile.hidden=link.hidden;if(!link.hidden){link.href='sms:'+data.phone;mobile.href=link.href;}
- if(tab==='Today'){el(view,'p',fmt(today(),{weekday:'long',month:'long',day:'numeric'}),'date');el(view,'h1',data.name?'Today, '+data.name:'Today');if(data.adult)daily(view);routine(view,today());
+ const galleryUI={el,btn,card,unit,eventDay,loadPhoto,photoInvite,openGallery:()=>go('Photos')};
+ if(tab==='Today'){el(view,'p',fmt(today(),{weekday:'long',month:'long',day:'numeric'}),'date');el(view,'h1',data.name?'Today, '+data.name:'Today');if(data.adult){daily(view);photoInvite(view);}routine(view,today());
  if(data.goal)el(view,'p','Your goal · '+data.goal,'muted');if(data.adult)btn(view,'View weight and photos',()=>go('Progress'),'soft progress-shortcut');plan(view,'workout',today());plan(view,'meal',today());}
  else if(tab==='Calendar'){el(view,'h1','Calendar');calendar(view);}
- else{
+ else if(tab==='Photos'&&data.adult){
+  btn(view,'Back to progress',()=>go('Progress'),'soft');renderPhotoGallery(view,data,galleryUI,true);
+ }else{
   el(view,'h1','Your progress');
-  if(data.adult)renderJourney(view,data,{el,btn,card,unit,setUnit:value=>{unit=value;render();},openWeight,loadPhoto,eventDay});
+  if(data.adult)renderJourney(view,data,{...galleryUI,setUnit:value=>{unit=value;render();},openWeight,loadPhoto,eventDay});
   if(data.profile){
    const info=el(view,'details',null,'card');el(info,'summary','Onboarding profile');
    el(info,'p',[data.goal,data.profile.heightCm?data.profile.heightCm+' cm':null,data.profile.workouts?data.profile.workouts+' workouts per week':null].filter(Boolean).join(' · '));
@@ -229,11 +262,14 @@ async function refresh(){
   if(zone && d.zone!==zone && await rpc('set_client_routine_zone',{zone}).catch(()=>false)){
    data=await rpc('read_client_progress',{});if(!data)throw Error('link');
   }
+  if(data.adult&&!data.baseline&&!data.events.some(e=>e.kind==='progress')){
+   data.photoInvite=await rpc('client_photo_invite',{choice:'status'}).catch(()=>null);
+  }
   $('#status').textContent='';render();
  }catch(err){data=null;$('#message').hidden=true;document.querySelectorAll('dialog[open]').forEach(dialog=>dialog.close());render();$('#status').textContent=err.message==='link'?'Text PROGRESS to your Coachline number for a fresh private link.':'Couldn’t load your dashboard. Check your connection and refresh.';}
  finally{loading=false;}
 }
-if(preview){const stamp=new Date().toISOString();data={name:'Alex',startDay:shift(today(),-21),weights:[{day:shift(today(),-14),kg:77.6},{day:shift(today(),-7),kg:77.9},{day:today(),kg:77.2}],goal:'Lose weight',adult:true,phone:null,profile:{age:32,sex:'Male',workouts:'3–5',weightKg:78,heightCm:180,losing:true,targetKg:74,pace:0.75},events:[
+if(preview){const stamp=new Date().toISOString();data={name:'Alex',photoInvite:'new',startDay:shift(today(),-21),weights:[{day:shift(today(),-14),kg:77.6},{day:shift(today(),-7),kg:77.9},{day:today(),kg:77.2}],goal:'Lose weight',adult:true,phone:null,profile:{age:32,sex:'Male',workouts:'3–5',weightKg:78,heightCm:180,losing:true,targetKg:74,pace:0.75},events:[
  {kind:'meal',at:stamp,body:'Monday: Yogurt and berries, a chicken wrap, and bean chili.\nThursday: Oatmeal, a lentil bowl, and salmon with rice.'},
  {kind:'workout',at:stamp,body:'Monday: Strength session, 30 minutes.\nThursday: Walk for 25 minutes.'},
  {kind:'meal_log',at:stamp,day:today(),body:'Breakfast wrap',kcal:410,macros:{protein:24,carbs:47,fat:14}},
