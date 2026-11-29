@@ -98,13 +98,12 @@ export function galleryItems(data,eventDay,all=false) {
 }
 
 export function renderPhotoGallery(view,data,ui,all) {
-  const {card,el,btn,unit,eventDay,loadPhoto,openGallery,photoInvite}=ui;
+  const {card,el,btn,unit,eventDay,loadPhoto,openGallery}=ui;
   const gallery=card(view);gallery.classList.add('gallery-card');
   const head=el(gallery,'div',null,'journey-heading');el(head,all?'h1':'h2',all?'All progress photos':'Progress photos');
   const {total,items}=galleryItems(data,eventDay,all);
   el(head,'small',total+' '+(total===1?'photo':'photos'));
   if(!total)el(gallery,'p','Your starting photo and Friday check-ins will appear here.','muted');
-  photoInvite(gallery);
   const weights=new Map((data.weights||[]).map(w=>[w.day,w.kg]));
   let previous,grid;
   for(const item of items){
@@ -122,8 +121,8 @@ export function renderPhotoGallery(view,data,ui,all) {
     loadPhoto(surface,item.id,label);
   }
   if(!all && total>12)btn(gallery,'See all '+total+' photos',openGallery,'soft');
-  if(/^\+[1-9]\d{7,14}$/.test(data.phone||'') && (data.baseline||total||['skipped','asked','requested'].includes(data.photoInvite))){
+  if(/^\+[1-9]\d{7,14}$/.test(data.phone||'') && total>0){
     const link=el(gallery,'a','Add a photo in Messages','soft');
-    link.href='sms:'+data.phone+'?&body='+encodeURIComponent(!data.baseline&&!total&&data.photoInvite!=='skipped'?'BEFORE':'PROGRESS');
+    link.href='sms:'+data.phone+'?&body=PROGRESS';
   }
 }
