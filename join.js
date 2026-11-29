@@ -1,30 +1,57 @@
-import {publicDb} from './supabase-client.js';
+import {db,publicDb} from './supabase-client.js';
 import {normalizeCreatorPhone} from './creator-contact.js';
 const id=s=>document.getElementById(s);
 const slug=new URLSearchParams(location.search).get('coach');
 const page=await publicDb.from('published_pages').select('content').eq('slug',slug||'').maybeSingle();
 const name=page.data?.content?.name?.trim();
 if(!name){id('signup').hidden=true;id('status').textContent='Open the link on your coach’s published page.';}
-else id('heading').textContent='Start coaching with '+name;
+else {
+  id('heading').textContent = 'Start coaching with ' + name;
+  prefillCreatorPhone().catch(() => {});
+}
+
+async function prefillCreatorPhone() {
+  const session = await db.auth.getSession();
+  if (!session.data.session) return;
+  const owned = await db.from('creator_pages').select('id').eq('slug', slug).maybeSingle();
+  if (!owned.data) return;
+  const {data} = await db.auth.getUser();
+  const phone = data.user?.user_metadata?.creator_contact_phone;
+  const field = id('mobile');
+  if (typeof phone === 'string' && !field.value && document.activeElement !== field)
+    field.value = normalizeCreatorPhone(phone) || '';
+}
 let timer;
 let polls=0;
-async function check(ref){
-  const {data}=await publicDb.rpc('client_registration_line',{browser_ref:ref});
-  if(/^\+[1-9]\d{7,14}$/.test(data)){
-    id('status').textContent='Send this first text to verify your number and get your personal onboarding link.';
-    id('message').onclick=null;id('message').textContent='Open Messages';
-    const greeting=await publicDb.rpc('client_registration_greeting',{browser_ref:ref});
-    if(greeting.error||!greeting.data){timer=setTimeout(()=>check(ref),10000);return;}
-    id('message').href='sms:'+data+'?body='+encodeURIComponent(greeting.data);
-    id('message').hidden=false;
-  }else{
-    polls++;
-    if(polls>=12){
-      id('status').textContent='Your number is still being verified. You can leave this page and come back to check.';
-      id('message').textContent='Check messaging setup';id('message').href='#';id('message').hidden=false;
-      id('message').onclick=e=>{e.preventDefault();polls=0;id('message').onclick=null;id('message').hidden=true;check(ref);};
-    }else timer=setTimeout(()=>check(ref),10000);
+async function check(ref) {
+  const {data:line} = await publicDb.rpc('client_registration_line',{browser_ref:ref});
+  if (/^\+[1-9]\d{7,14}$/.test(line)) {
+    const {data:greeting} = await publicDb.rpc('client_registration_greeting',{browser_ref:ref});
+    if (greeting) {
+      id('status').textContent = 'Send the suggested greeting from the number you entered. Your coach will reply with your personal onboarding link.';
+      const message = id('message');
+      message.href = 'sms:' + line + '?body=' + encodeURIComponent(greeting);
+      message.textContent = 'Open Messages';
+      message.onclick = null;
+      message.hidden = false;
+      return;
+    }
   }
+  if (++polls < 12) {
+    timer = setTimeout(() => check(ref), 10000);
+    return;
+  }
+  id('status').textContent = 'Messaging setup is taking longer than usual. Check again here or reopen this page and enter the same number.';
+  const retry = id('message');
+  retry.textContent = 'Check messaging setup';
+  retry.href = '#';
+  retry.hidden = false;
+  retry.onclick = event => {
+    event.preventDefault();
+    polls = 0;
+    retry.hidden = true;
+    check(ref);
+  };
 }
 id('signup').onsubmit=async e=>{
   e.preventDefault();

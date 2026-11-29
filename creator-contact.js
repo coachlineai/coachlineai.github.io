@@ -5,7 +5,7 @@ export function normalizeCreatorPhone(input) {
   return /^\+[1-9]\d{7,14}$/.test(compact) ? compact : null;
 }
 
-export async function showCreatorContact(db, panel) {
+export async function showCreatorContact(db, panel, publishedSlug) {
   let timer;
   async function refresh() {
     clearTimeout(timer);
@@ -14,18 +14,17 @@ export async function showCreatorContact(db, panel) {
     const request = data?.[0];
     if (!request) return;
     const message = panel.querySelector('span');
-    const link = panel.querySelector('a');
     panel.hidden = false;
-    link.hidden = true;
     if (request.status === 'verified') {
-      message.textContent = 'Your creator mobile number is verified.';
+      message.textContent = /^\+[1-9]\d{7,14}$/.test(request.assigned_line)
+        ? 'Your signup mobile number is verified. Your Sendblue messaging line is ' + request.assigned_line + '.'
+        : 'Your signup mobile number is verified for messaging.';
       return;
     }
     if (request.status === 'pending' && /^\+[1-9]\d{7,14}$/.test(request.assigned_line)) {
-      message.textContent = 'Send a text from the mobile number you signed up with to verify creator messaging.';
-      link.href = 'sms:' + request.assigned_line;
-      link.textContent = 'Text ' + request.assigned_line;
-      link.hidden = false;
+      message.textContent = 'Your verification line is ' + request.assigned_line + '. ' +
+        (publishedSlug ? 'Choose “Test as a client” and send the suggested greeting from your signup phone.' :
+          'Once you publish your page, you can verify by sending your first client test text.');
     } else {
       message.textContent = 'We’re setting up creator messaging. Your verification number will appear here.';
     }
