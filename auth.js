@@ -5,7 +5,10 @@ const status=$('.auth-status');let recovery=mode==='reset';
 function message(text){status.hidden=false;status.textContent=text;}
 function busy(on){form.querySelectorAll('input,button').forEach(e=>e.disabled=on);}
 const callback=new URL('signin.html',location.href).href;
-async function redirectSignedIn(){const {data:{session}}=await db.auth.getSession();if(session&&!recovery){const {data:{user}}=await db.auth.getUser();if(user)location.replace('dashboard.html');}}
+const draftTest = mode==='signin' && new URLSearchParams(location.search).get('test');
+const destination = draftTest && /^[a-z0-9][a-z0-9-]{2,59}$/.test(draftTest)
+  ? 'join.html?test='+encodeURIComponent(draftTest) : 'dashboard.html';
+async function redirectSignedIn(){const {data:{session}}=await db.auth.getSession();if(session&&!recovery){const {data:{user}}=await db.auth.getUser();if(user)location.replace(destination);}}
 
 window.addEventListener('pageshow',e=>{if(e.persisted)redirectSignedIn();});
 db.auth.onAuthStateChange(event=>{if(event==='PASSWORD_RECOVERY'){recovery=true;if(mode!=='reset')location.replace('reset-password.html');}});
@@ -17,12 +20,12 @@ form.onsubmit=async e=>{e.preventDefault();if(!form.reportValidity())return;busy
   if(!phone)throw new Error('Enter your mobile number with its country code, for example +1 202 555 0123.');
   if(!$('#contact-consent').checked)throw new Error('Please confirm the messaging verification agreement.');
   const {data,error}=await db.auth.signUp({email,password,options:{data:{full_name,creator_contact_phone:phone,creator_contact_consent:'v1'},emailRedirectTo:callback}});if(error)throw error;
-  if(data.session)location.replace('dashboard.html');else{form.reset();message('Check your email to confirm your account. Then sign in here.');}
+  if(data.session)location.replace(destination);else{form.reset();message('Check your email to confirm your account. Then sign in here.');}
  }else if(mode==='reset'){
   const {error}=await db.auth.updateUser({password});if(error)throw error;
   await db.auth.signOut({scope:'global'});location.replace('signin.html?reset=success');
  }else{
-  const {error}=await db.auth.signInWithPassword({email,password});if(error)throw error;location.replace('dashboard.html');
+  const {error}=await db.auth.signInWithPassword({email,password});if(error)throw error;location.replace(destination);
  }
 }catch(e){message(e.message||'Unable to continue. Please try again.');}finally{busy(false);}};
 form.querySelector('[type=submit]').disabled = false;

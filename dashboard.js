@@ -1,7 +1,7 @@
 import {showCreatorContact} from './creator-contact.js?v=clienttest1';
 import {startCoachingCounts} from './coaching-feed.js?v=pilot8';
 import {initSettings, showSettingsTab} from './settings.js?v=delete1';
-import {renderClientTest} from './client-test.js';
+import {renderClientTest} from './client-test.js?v=draftqr1';
 import {db,requireUser,accountPage,publicLink,protectRestoredPage} from './supabase-client.js';
 import { initCoach } from './coach.js?v=clienttest1';
 import {initBilling} from './billing.js?v=planoffer1';
@@ -56,7 +56,7 @@ page = ownedPage;
 const published = await db.from('published_pages').select('slug').eq('page_id', page.id).maybeSingle();
 const slug = published.data?.slug;
 for (const selector of ['#phone', '#coach-contact']) {
-  renderClientTest($(selector), slug, Boolean(published.error));
+  renderClientTest($(selector), slug, Boolean(published.error), page.slug);
 }
 void showCreatorContact(db, $('#creator-contact'), slug);
 if(result.error)throw result.error;profile=result.data;$('h1').textContent='Welcome back, '+profile.full_name;$('#queue').textContent='No connected conversations yet.';initSettings(user,profile);startCoachingCounts();const updateIncome=initIncome();initBilling(user,updateIncome);initCoach(user.id);routeDashboard();document.body.classList.remove('locked');}}catch(e){$('#notice').textContent=e.message;document.body.classList.remove('locked');document.querySelectorAll('[data-open],[data-copy]').forEach(b=>b.disabled=true);}

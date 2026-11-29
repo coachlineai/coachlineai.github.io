@@ -1,10 +1,16 @@
 import {db,publicDb} from './supabase-client.js';
 import {normalizeCreatorPhone} from './creator-contact.js';
 const id=s=>document.getElementById(s);
-const slug=new URLSearchParams(location.search).get('coach');
-const page=await publicDb.from('published_pages').select('content').eq('slug',slug||'').maybeSingle();
-const name=page.data?.content?.name?.trim();
-if(!name){id('signup').hidden=true;id('status').textContent='Open the link on your coach’s published page.';}
+const params=new URLSearchParams(location.search);
+const privateTest=params.has('test');
+const slug=params.get(privateTest?'test':'coach');
+if(privateTest && !(await db.auth.getUser()).data.user){
+  location.replace('signin.html?test='+encodeURIComponent(slug||''));
+}
+const page=privateTest ? await db.from('creator_pages').select('draft').eq('slug',slug||'').maybeSingle()
+  : await publicDb.from('published_pages').select('content').eq('slug',slug||'').maybeSingle();
+const name=(privateTest?page.data?.draft:page.data?.content)?.name?.trim();
+if(!name){id('signup').hidden=true;id('status').textContent=privateTest?'Sign in with the creator account that owns this QR code.':'Open the link on your coach’s published page.';}
 else {
   id('heading').textContent = 'Start coaching with ' + name;
   prefillCreatorPhone().catch(() => {});
@@ -26,7 +32,7 @@ let polls=0;
 async function check(ref) {
   const {data:line} = await publicDb.rpc('client_registration_line',{browser_ref:ref});
   if (/^\+[1-9]\d{7,14}$/.test(line)) {
-    const {data:greeting} = await publicDb.rpc('client_registration_greeting',{browser_ref:ref});
+    const {data:greeting} = privateTest ? {data:'ready @'+slug} : await publicDb.rpc('client_registration_greeting',{browser_ref:ref});
     if (greeting) {
       id('status').textContent = 'Send the suggested greeting from the number you entered. Your coach will reply with your personal onboarding link.';
       const message = id('message');
@@ -60,8 +66,8 @@ id('signup').onsubmit=async e=>{
   if(!mobile){id('status').textContent='Enter a mobile number with its country code.';return;}
   id('submit').disabled=true;
   const ref=crypto.randomUUID();
-  const {error}=await publicDb.rpc('request_client_messaging',{page_slug:slug,mobile,consent:id('agree').checked,old_enough:id('age').checked,browser_ref:ref});
-  if(error){id('status').textContent=error.message.includes('pilot spots')?'All eight pilot spots have been reserved.':'Messaging setup could not start. Please try again.';id('submit').disabled=false;return;}
+  const {error}=await (privateTest?db:publicDb).rpc(privateTest?'request_creator_self_test':'request_client_messaging',{page_slug:slug,mobile,consent:id('agree').checked,old_enough:id('age').checked,browser_ref:ref});
+  if(error){id('status').textContent=privateTest && error.message.includes('signup mobile')?'Use the mobile number registered with this creator account.':error.message.includes('pilot spots')?'All eight pilot spots have been reserved.':'Messaging setup could not start. Please try again.';id('submit').disabled=false;return;}
   id('signup').hidden=true;id('status').textContent='We’re setting up your number. Keep this page open until the Messages button appears.';
   clearTimeout(timer);await check(ref);
 };
