@@ -72,8 +72,3 @@ aside{background:#f4f2f7}
 .photo-week .photo-surface{width:100%;aspect-ratio:1;border-radius:4px}
 .photo-week .photo-caption{position:absolute;bottom:4px;right:4px;background:#19151ecc;color:white;border-radius:4px;padding:2px 5px;font-size:.75rem;pointer-events:none}
 .gallery-card>.soft{margin:8px 6px 0 0}
-.photo-invite{background:#f4f1f8;border-radius:16px;padding:16px;margin:12px 0}
-.photo-invite h3{margin:4px 0;font-size:1.1rem}
-.photo-invite p{margin:4px 0 10px}
-.photo-invite p:empty{display:none}
-.invite-actions{display:flex;flex-wrap:wrap;gap:8px}
