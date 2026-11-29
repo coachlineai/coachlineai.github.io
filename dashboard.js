@@ -68,8 +68,8 @@ try{user=await requireUser();if(user){protectRestoredPage();
 const recovery=await db.rpc('recover_reserved_creator_page');
 if(recovery.error)throw recovery.error;
 if(recovery.data==='verify_email'){
- const verify=node('button','Verify email to restore your published page');$('#notice').replaceChildren(verify);
- verify.onclick=async()=>{verify.disabled=true;const {error}=await db.auth.signInWithOtp({email:user.email,options:{shouldCreateUser:false,emailRedirectTo:new URL('./dashboard.html',location.href).href}});verify.textContent=error?'Try sending the verification email again':'Check your email to restore your page';verify.disabled=!error;};
+ const verify=node('button','Verify email to unlock your photo and 3D avatar');$('#notice').replaceChildren(verify);
+ verify.onclick=async()=>{verify.disabled=true;const {error}=await db.auth.signInWithOtp({email:user.email,options:{shouldCreateUser:false,emailRedirectTo:new URL('./dashboard.html',location.href).href}});verify.textContent=error?'Try sending the verification email again':'Open the link in your email to unlock your media';verify.disabled=!error;};
 }
 void showCreatorContact(db, $('#creator-contact'));const [ownedPage, result] = await Promise.all([
   accountPage(),
