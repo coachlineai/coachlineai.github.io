@@ -84,6 +84,14 @@ export async function captureCycle(db:Database,c:any,text:string,media:string,ha
     return true;
   }
   if(!media){
+    if(/^(?:(?:i(?:’m|'m| am)? |can i |please )(?:want (?:to take )?|need |have |take |taking )?(?:a )?)?rest day(?: today)?[.!?]*$/i.test(text) || /^(?:i’m |i'm |i am )?resting today[.!]?$/i.test(text)){
+      const day=routineClock(c.routine_zone)?.day;
+      if(day){
+        await activity(db,id,'rest:'+handle,'workout_schedule','Rest day requested by client',{workout_date:day});
+        await job(db,id,'rest:'+handle,'reply',{message:'Today is marked as a rest day. I’ll skip workout reminders and keep your meal check-ins.'});
+        return true;
+      }
+    }
     const states=[['resting',/^(?:i.m |i am )?(?:resting|taking a rest day|on a rest day)(?: today| now)?[.!]?$/i],
       ['working out',/^(?:i.m |i am )?(?:working out|starting my workout|at the gym)(?: now)?[.!]?$/i],
       ['eating',/^(?:i.m |i am )?(?:eating|having (?:lunch|dinner|breakfast))(?: now)?[.!]?$/i]] as const;

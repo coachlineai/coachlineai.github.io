@@ -1,4 +1,4 @@
-import {SUPABASE_URL,PUBLISHABLE_KEY} from './supabase-client.js';
+import {SUPABASE_URL,PUBLISHABLE_KEY,publicDb} from './supabase-client.js';
 
 export function clientJoinPath(slug) {
   return './join.html?coach=' + encodeURIComponent(slug);
@@ -15,6 +15,7 @@ export function wirePageMessage(doc,slug,displayName){
     contact.replaceChildren(cta);links=[cta];
   }
   if(!links.length)return;
+  void restoreMessagingLink(links,slug).catch(()=>{});
   const key='coachline-page-lead:'+slug;
   let id=crypto.randomUUID();
   try{
@@ -32,4 +33,18 @@ export function wirePageMessage(doc,slug,displayName){
       }).catch(()=>{});
     });
   }
+}
+
+// A returning, consented browser can reopen Messages directly. Resolve its
+// current greeting again because another trainer may now share this line.
+async function restoreMessagingLink(links,slug){
+  let ref;
+  try{ref=sessionStorage.getItem('coachline-join:'+slug);}catch{return;}
+  if(!ref)return;
+  const [line,greeting]=await Promise.all([
+    publicDb.rpc('client_registration_line',{browser_ref:ref}),
+    publicDb.rpc('client_registration_greeting',{browser_ref:ref})
+  ]);
+  if(!/^\+[1-9]\d{7,14}$/.test(line.data)||!greeting.data)return;
+  for(const link of links)link.href='sms:'+line.data+'?body='+encodeURIComponent(greeting.data);
 }

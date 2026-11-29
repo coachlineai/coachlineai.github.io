@@ -216,8 +216,14 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
   const signature = req.headers.get('sb-signing-secret');
   if (!signature || !/^[0-9a-f-]{36}$/i.test(signature)) return new Response(null,{status:401});
   const db = createClient(env('SUPABASE_URL')!,env('SUPABASE_SERVICE_ROLE_KEY')!);
-  const {data:gateway,error} = await db.from('coach_preview_sessions').select('creator_id,phone_line,published_style').eq('webhook_secret',signature).maybeSingle();
+  const {data:registeredGateway,error} = await db.from('coach_preview_sessions').select('creator_id,phone_line,published_style').eq('webhook_secret',signature).maybeSingle();
   if (error) return new Response(null,{status:503});
+  let gateway=registeredGateway;
+  if(!gateway?.phone_line){
+    const shared=await db.rpc('shared_inbound_line',{signature});
+    if(shared.error)return new Response(null,{status:503});
+    if(shared.data)gateway={phone_line:shared.data,creator_id:null,published_style:null};
+  }
   if (!gateway || !gateway.phone_line) return new Response(null,{status:401});
   let pilot = gateway;
   const m = await req.json().catch(()=>null);
@@ -226,7 +232,7 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
   if (m?.is_outbound !== false || typeof sender!=='string' || !/^\+[1-9]\d{7,14}$/.test(sender) || sender===pilot.phone_line || m.to_number !== pilot.phone_line || m.group_id) return done();
   const routing=await db.rpc('client_message_owner',{sender,destination:m.to_number,greeting:typeof m.content==='string'?m.content.trim():''});
   if(routing.error)return new Response(null,{status:503});
-  if(routing.data==='00000000-0000-0000-0000-000000000000'){
+  if(routing.data==='00000000-0000-0000-0000-000000000000' || (!gateway.creator_id && !routing.data)){
     if(!m.opted_out && !/^(stop|stopall|unsubscribe|cancel|end|quit|start|help)$/i.test(String(m.content||'').trim())) {
       await acknowledge(sender,gateway.phone_line,m.service);
       await sendCoachMessages(sender,gateway.phone_line,'Open your coach’s page and send the greeting shown in Messages so I can find your coaching profile.','');
@@ -270,9 +276,9 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
   if (intake.stage==='wrong_page'||intake.stage==='unavailable')return done();
   if (intake.stage==='duplicate') return done();
   if (intake.stage==='busy') return new Response(null,{status:503});
-  const greeting=!media && /^(hey|hi|hello|yo|what[’']?s up)(?: coach|, [\p{L} '-]{1,50})?[!.? ]*$/iu.test(caption);
+  const greeting=!media && (/^ready(?: @[a-z0-9-]+)?[.!]?$/i.test(caption) || /^(hey|hi|hello|yo|what[’']?s up)(?: coach|, [\p{L} '-]{1,50})?[!.? ]*$/iu.test(caption));
   if (intake.stage==='onboarding' || intake.stage==='payment') {
-    const row=await db.from('coach_client_intake').select('client_key,coaching_paused,birth_date,photo_consent_at').eq('creator_id',pilot.creator_id).eq('phone',sender).single();
+    const row=await db.from('coach_client_intake').select('client_key,creator_id,coaching_paused,birth_date,first_name,photo_consent_at,photo_consent_version,photo_saved_at').eq('creator_id',pilot.creator_id).eq('phone',sender).single();
     if(row.error)return new Response(null,{status:503});
     if(row.data.coaching_paused)return done();
     if(greeting){
@@ -284,6 +290,47 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
     const adultProfile=(modelProfile(row.data).age ?? 0)>=18;
     if(intake.stage==='payment' && !adultProfile){
       await sendCoachMessages(sender,pilot.phone_line,'Coachline AI coaching is for adults 18 and older.','');return done();
+    }
+    if(intake.stage==='payment' && !media && /^photos off[.!]?$/i.test(caption)){
+      await read(db.from('coach_client_intake').update({photo_consent_at:null,photo_consent_version:null}).eq('client_key',row.data.client_key));
+      await sendCoachMessages(sender,pilot.phone_line,'Progress photo permission is off.','');
+      return done();
+    }
+    async function startingGalleryReply(){
+      const token=await read(db.rpc('issue_start_gallery',{client:row.data.client_key}));
+      return 'Your three starting photos are saved.'+(token?' View them on your client dashboard: https://coachlineai.github.io/progress/#gallery='+token:'')+
+        '\n\nChoose your coaching plan to start daily coaching: https://coachlineai.github.io/plans.html#intake='+intake.invite;
+    }
+    if(intake.stage==='payment' && row.data.photo_saved_at && row.data.photo_consent_at && !media && /^(?:done|progress|photos)[.!]?$/i.test(caption)){
+      await sendCoachMessages(sender,pilot.phone_line,await startingGalleryReply(),'');
+      await read(db.from('coach_setup_replies').update({delivered:true}).eq('creator_id',pilot.creator_id).eq('handle',m.message_handle));
+      return done();
+    }
+    const view=photoCaption(caption);
+    const finishedForm=!media && completionText(caption);
+    if(intake.stage==='payment' && row.data.photo_consent_version==='progress-photos-v2' &&
+       row.data.photo_consent_at && !row.data.photo_saved_at && (finishedForm || view || media && !caption)){
+      const client=row.data.client_key;
+      const state=await read(db.rpc('coach_photo_set',{client}));
+      let text;
+      if(!state || finishedForm){
+        const notice=await read(db.rpc('intake_photo_notice',{ticket:intake.invite}));
+        text='Your onboarding is saved. I’m the AI coach for '+(notice?.trainer||'your trainer')+
+          '. Send one photo at a time in workout clothes. Caption each FRONT, BACK or SIDE. '+
+          'Here’s your step-by-step guide: '+photoGuide;
+        if(state?.missing?.length)text+=' Still needed: '+state.missing.join(', ')+'.';
+      }else if(media && view){
+        text=await checkPhoto(db,row.data,media,view.view,loadPhoto);
+        if((await read(db.from('coach_client_intake').select('photo_saved_at').eq('client_key',client).single())).photo_saved_at){
+          text=await startingGalleryReply();
+        }
+      }else{
+        text='Attach one photo at a time with FRONT, BACK or SIDE in the caption. '+photoGuide;
+      }
+      await sendCoachMessages(sender,pilot.phone_line,text,'');
+      if(!state || finishedForm)await activity(db,client,'onboarding-photo-guide','coach',text);
+      await read(db.from('coach_setup_replies').update({delivered:true}).eq('creator_id',pilot.creator_id).eq('handle',m.message_handle));
+      return done();
     }
     if(intake.stage==='payment' && row.data.photo_consent_at){
       try{
@@ -305,7 +352,7 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
     const intent=!media && completionText(caption)?'completion':greeting?'greeting':/\b(price|pricing|cost|pay|plans?)\b/i.test(caption)?'pricing':/\blink\b/i.test(caption)?'link':'setup';
     const message=setup?'Welcome to Coachline. Open your personal setup link to confirm you’re 18 or older and get started.':review?'Your profile is saved. Please review your progress photo permission before choosing a plan.':!media && /^voice (on|yes|off)$/i.test(caption)?'Your coach replies by text. Here’s your personal link.':await setupReply(intake.stage,intent,Boolean(intake.first));
     try {
-      await sendCoachMessages(sender,pilot.phone_line,message+'\n\n'+link+'\n\nI’ll text you here when your plan is ready.','');
+      await sendCoachMessages(sender,pilot.phone_line,message+'\n\n'+link+(setup?'\n\nAfter you submit the form, come back here and send DONE.':'\n\nI’ll text you here when your plan is ready.'),'');
     } catch {
       await db.from('coach_setup_replies').update({claimed_at:'1970-01-01T00:00:00Z'}).eq('creator_id',pilot.creator_id).eq('handle',m.message_handle);
       return new Response(null,{status:503});
@@ -439,8 +486,9 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
           ['kcal','protein','carbs','fat'].every(k=>Number.isInteger(estimate[k])&&estimate[k]>=0&&estimate[k]<=(k==='kcal'?20000:2000))){
           const {protein,carbs,fat,kcal}=estimate;
           const named=caption.match(/^log meal\s*[:–-]?\s*(breakfast|lunch|snack|dinner)\b/i)?.[1]?.toLowerCase();
-          const slot=named?named[0].toUpperCase()+named.slice(1):null;
-          await activity(db,id,'meal-log:'+m.message_handle,'meal_log',estimate.name,{kcal,workout_date:routineClock(client.data.routine_zone)?.day||null,meal_nutrients:{protein,carbs,fat,slot}});
+          const clock=routineClock(client.data.routine_zone);
+          const slot=named?named[0].toUpperCase()+named.slice(1):clock?.meal==='overnight'?null:clock?.meal||null;
+          await activity(db,id,'meal-log:'+m.message_handle,'meal_log',estimate.name,{kcal,workout_date:clock?.day||null,meal_nutrients:{protein,carbs,fat,slot}});
           body=transcript='Logged '+estimate.name+' · about '+kcal+' kcal, '+protein+' g protein, '+carbs+' g carbs, and '+fat+' g fat.';
         }else body=transcript='I couldn’t estimate this meal from the photo. Send a clearer photo with LOG MEAL, or enter the label values in your dashboard.';
       }

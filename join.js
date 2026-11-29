@@ -33,6 +33,7 @@ async function check(ref) {
       message.href = 'sms:' + line + '?body=' + encodeURIComponent(greeting);
       message.textContent = 'Open Messages';
       message.onclick = null;
+      try{sessionStorage.setItem('coachline-join:'+slug,ref);}catch{}
       message.hidden = false;
       return;
     }
