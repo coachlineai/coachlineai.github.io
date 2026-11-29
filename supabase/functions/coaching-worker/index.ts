@@ -1,6 +1,6 @@
 import {Buffer} from 'node:buffer';
 import {createClient} from 'npm:@supabase/supabase-js@2.49.8';
-import {activity,currentPlans,routineClock,generate,modelProfile,profileFields,read} from './cycle.ts';
+import {activity,currentPlans,routineClock,generate,modelProfile,profileFields,photoPermissionLink,read} from './cycle.ts';
 import {formatCoachText,trainerInstructions} from './trainer.ts';
 
 type Message={kind:string,body:string,saveOnly?:boolean,withDashboard?:boolean};
@@ -108,12 +108,21 @@ async function process(j:any){
   let sending=false;
   try{
     const c=await read(db.from('coach_client_intake').select(profileFields).eq('client_key',j.client_id).single());
+    if((modelProfile(c).age ?? 0)<18){
+      await update({state:'done',lease:null});
+      return;
+    }
+    if(!c.photo_consent_at && j.job_key!=='starter' && j.job_key!=='dashboard-baseline-invite'){
+      if(j.job_key==='after-baseline'){await update({state:'queued',lease:null,next_at:new Date(Date.now()+3600000)});return;}
+      await update({state:'done',lease:null});
+      return;
+    }
     const coach=await read(db.from('coach_preview_sessions').select('phone_line,published_style').eq('creator_id',c.creator_id).single());
     coach.phone_line=(await read(db.rpc('pilot_contact_line',{owner_id:c.creator_id,sender:c.phone}))) || coach.phone_line;
     if(!coach.phone_line)throw Error('No messaging line');
     const needsPhoto=(modelProfile(c).age ?? 0)>=18 && !c.photo_saved_at;
     const invitation=j.job_key==='dashboard-baseline-invite';
-    const introduction=needsPhoto && j.job_key==='starter';
+    const introduction=(needsPhoto || !c.photo_consent_at) && j.job_key==='starter';
     if((invitation && !needsPhoto) || (needsPhoto && (j.input?.routine || j.kind==='friday' || j.kind==='revise'))){
       await update({state:'done',lease:null});
       return;
@@ -154,7 +163,7 @@ async function process(j:any){
       const step=await read(db.rpc('client_baseline_step',{client:c.client_key}));
       if(!step){await update({state:'queued',lease:null,next_at:new Date(Date.now()+60000)});return;}
       const hello='Hey'+(c.first_name?' '+c.first_name:'')+'! I’m '+(step.trainer?'the AI coach for '+step.trainer:'your AI fitness coach')+'. I have your onboarding answers. I’ll use them to guide your meals and training, and you can ask me questions here.';
-      batch=[say('coach',introduction?hello:step.prompt)];
+      batch=[say('coach',introduction?hello:c.photo_consent_at?step.prompt:await photoPermissionLink(db,c.client_key))];
     }else{
       batch=j.messages||await messages(j,c,coach.published_style);
       if(!j.messages){

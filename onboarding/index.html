@@ -34,12 +34,16 @@ h1 em,.estimate em{color:#6452c7;font-style:normal}.confetti{position:fixed;inse
 @media(min-width:440px){.preference-list{grid-template-columns:1fr 1fr}}
 </style>
 <main><header><b aria-hidden="true">✦</b> Coachline</header><nav aria-label="Onboarding progress"><button class="back" type="button" aria-label="Previous step">←</button><div class="track"><div class="fill"></div></div><small id="step"></small></nav><form><h1 tabindex="-1"></h1><p id="hint"></p><div class="fields"></div><footer><span role="status" id="status"></span><button class="next">Continue</button><a class="return" hidden href="sms:+16177106179">Return to Messages</a></footer></form></main>
-<dialog aria-labelledby="age-title" aria-describedby="age-description"><h2 id="age-title">Coachline is for ages 13 and up</h2><p id="age-description">You can start coaching once you turn 13. If you entered the wrong birthday, tap OK to start again.</p><button class="next" type="button" autofocus>OK</button></dialog>
+<dialog aria-labelledby="age-title" aria-describedby="age-description"><h2 id="age-title">Coachline is for adults 18 and older</h2><p id="age-description">You can start coaching once you turn 18. If you entered the wrong birthday, tap OK to start again.</p><button class="next" type="button" autofocus>OK</button></dialog>
 <script type="module">
 import {nutritionEstimate,macroTargets} from '../progress/nutrition.js?v=goals1';
 import {prepareSummary,renderSummary} from './summary.js?v=goals1';
 const $=s=>document.querySelector(s);
-const ticket=location.hash.slice(1);
+const params=new URLSearchParams(location.hash.slice(1));
+const reviewOnly=params.has('review');
+const ticket=reviewOnly?params.get('review'):location.hash.slice(1);
+const consentStep=22;
+let assignedTrainer='your assigned fitness trainer';
 const sources=['TikTok','X','Google','YouTube','Instagram'].map(name=>[name,'<img width="25" height="25" src="../assets/referrals/'+name.toLowerCase()+'.svg" alt="">']).concat([['Friend or family','❤️'],['Other','💬']]);
 const yesNo=[['Yes','✓'],['No','−']];
 const dob={year:0,month:0,day:0};
@@ -49,7 +53,7 @@ const range=(min,max)=>Array.from({length:max-min+1},(_,i)=>min+i);
 const clamp=(v,min,max)=>Math.min(max,Math.max(min,v));
 function isoDate(y,m,d){return [y,String(m).padStart(2,'0'),String(d).padStart(2,'0')].join('-')}
 function localToday(){const now=new Date();return isoDate(now.getFullYear(),now.getMonth()+1,now.getDate())}
-function oldEnough(birth,today){return Number(today.slice(0,4))-Number(birth.slice(0,4))-(today.slice(5)<birth.slice(5)?1:0)>=13}
+function oldEnough(birth,today){return Number(today.slice(0,4))-Number(birth.slice(0,4))-(today.slice(5)<birth.slice(5)?1:0)>=18}
 function wheel(label,items,selected,onChange){
  const el=document.createElement('div');el.className='wheel';el.tabIndex=0;
  el.setAttribute('role','spinbutton');el.setAttribute('aria-label',label);
@@ -199,7 +203,7 @@ function availableGoals(){
 }
 function route(){
  const omitChangeSteps=Boolean(answers[3]&&clientAge()<18)||Boolean(answers[11]&&!isChangeGoal());
- return [0,1,3,2,17,18,4,5,19,6,7,8,9,10,11,12,13,14,15,16,20,21].filter(i=>!omitChangeSteps||(i!==12&&i!==14));
+ return [3,consentStep,0,1,2,17,18,4,5,19,6,7,8,9,10,11,12,13,14,15,16,20,21].filter(i=>!omitChangeSteps||(i!==12&&i!==14));
 }
 function refreshProgress(){
  const path=route(),number=path.indexOf(index)+1;
@@ -366,7 +370,7 @@ const steps=[
  ['What should we call you?','',[]],
  ['Choose your sex','Choose what you’d like to share with your coach.',[['Male','♂'],['Female','♀'],['Other','◇'],['Prefer not to say','—']]],
  ['How many workouts do you do per week?','Think about a typical week. Your coach will use this to plan with you.',[['0–2','•','Every now and then'],['3–5','∴','A few times a week'],['6+','⠿','Most days']]],
- ['When were you born?','Choose your month, day, and year.',[]],
+ ['When were you born?','Coachline AI coaching is for adults 18 and older.',[]],
  ['Where did you hear about Coachline?','',sources],
  ['Have you tried calorie tracking apps before?','',yesNo],
  ['Have you tried fitness apps before?','Think about workout plans, exercise demos, or coaching apps.',yesNo],
@@ -384,9 +388,10 @@ const steps=[
  ['How much time can you usually set aside for a workout?','Choose what fits a typical day.',durations.map(v=>[v,'◷'])],
  ['Which food allergies should your coach plan around?','Select all that apply. You can add a food that isn’t listed.',[]],
  ['What would you most like to accomplish?','Choose what matters most to you day to day.',motivations.map((v,i)=>[v,['🥗','☀️','💪','🧘'][i]] )],
- ['Your plan preview','',[]]
+ ['Your plan preview','',[]],
+ ['Progress photos','Your starting photo is required for personalized meal and workout plans. After your introduction, your coach will ask for it in Messages.',[]]
 ];
-const answers=['','','','','','','','continue','height','weight','','','','confirm','pace','features','','','','','','preview'];let index=0,busy=false,blocked=false,commitBirthday;
+const answers=['','','','','','','','continue','height','weight','','','','confirm','pace','features','','','','','','preview'];let index=reviewOnly?consentStep:3,busy=false,blocked=false,commitBirthday;
 function fadeInStep() {
  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
  for (const element of document.querySelectorAll('form > h1, #hint, .fields.name:not([hidden]), .fields > .wheels, .fields > .units, .fields > .trend, .fields > .weight, .fields > .pace, .fields > .features, .return:not([hidden])')) {
@@ -409,11 +414,20 @@ function render(){
  const [title,hint,choices]=steps[index];
  const options=index===11?availableGoals():choices;
  $('form').classList.toggle('celebrating',index===13);
- $('h1').textContent=title;$('#hint').textContent=hint;refreshProgress();$('.back').disabled=index===0;
+ $('h1').textContent=title;$('#hint').textContent=hint;refreshProgress();$('.back').disabled=reviewOnly||index===route()[0];
  const fields=$('.fields');fields.replaceChildren();fields.classList.toggle('name',index===0);
  if(index===0){fields.innerHTML='<label>Your name<input name="name" autocomplete="given-name" maxlength="60" placeholder="First name or nickname"></label>';const input=fields.querySelector('input');input.value=answers[0];input.oninput=()=>{answers[0]=input.value;$('form .next').disabled=!input.value.trim()};}
  fields.classList.toggle('referrals',index===4);
  if(index===3)commitBirthday=birthday(fields);
+ if(index===consentStep){
+   const label=document.createElement('label');label.className='option';
+   const box=document.createElement('input');box.type='checkbox';box.checked=Boolean(answers[consentStep]);
+   const copy=document.createElement('span');
+   copy.textContent='I agree to Coachline storing my starting and Friday progress photos. '+(assignedTrainer==='your assigned fitness trainer'?'My assigned fitness trainer':assignedTrainer)+' can view them, and Google Gemini can process them to compare my progress.';
+   box.onchange=()=>{answers[consentStep]=box.checked?'progress-photos-v1':'';$('form .next').disabled=!box.checked;};
+   label.append(box,copy);fields.append(label);
+   const detail=document.createElement('p');detail.textContent='Fitted workout clothes are fine. You can keep your face out of the picture. You can leave setup before paying or text PHOTOS OFF later to withdraw permission for future photo use.';fields.append(detail);
+ }
  if(index===7)trend(fields);
  if(index===8)heightPicker(fields);
  if(index===9)weightPicker(fields);
@@ -431,11 +445,20 @@ function render(){
  if(index===11&&answers[11]!==value){desiredKg=null;answers[12]='';paceLb=.5}
  answers[index]=value;refreshProgress();$('form .next').disabled=false};fields.append(label);
  }
- $('form .next').textContent=index===steps.length-1?'See my summary':'Continue';$('form .next').disabled=!answers[index].trim()||(index===3&&answers[3]>localToday());$('#status').textContent=!ticket?'Preview · Text your coach for your personal setup link.':'';
+ $('form .next').textContent=reviewOnly?'Save permission':index===21?'See my summary':'Continue';$('form .next').disabled=!(answers[index]||'').trim()||(index===3&&answers[3]>localToday());$('#status').textContent=!ticket?'Preview · Text your coach for your personal setup link.':'';
  fadeInStep();
 }
 const endpoint='https://kvpngwwaemdjwchslcov.supabase.co/rest/v1/rpc/';
 const headers={'Content-Type':'application/json',apikey:'sb_publishable_Ls2Da1rHiPIT8VR-9RbSGw_FkS_ofgL'};
+async function loadNotice(){
+ if(!ticket)return true;
+ const response=await fetch(endpoint+'intake_photo_notice',{method:'POST',headers,body:JSON.stringify({ticket})});
+ if(!response.ok)throw Error();
+ const info=await response.json();
+ if(!info?.trainer || (reviewOnly && !info.complete))throw Error();
+ assignedTrainer=info.trainer;
+ return true;
+}
 async function attachPageClick(){
  if(!ticket)return;
  try{
@@ -448,11 +471,24 @@ void attachPageClick();
 const ageDialog=document.querySelector('dialog');
 ageDialog.querySelector('button').onclick=()=>ageDialog.close();
 ageDialog.onclose=()=>{if(blocked)location.reload()};
-$('.back').onclick=()=>{if(index && !busy){const path=route();index=path[path.indexOf(index)-1];render();$('h1').focus()}};
+$('.back').onclick=()=>{if(!busy && !reviewOnly && index!==route()[0]){const path=route();index=path[path.indexOf(index)-1];render();$('h1').focus()}};
 $('form').onsubmit=async event=>{
  event.preventDefault();
  if(reviewing){location.assign('../plans.html#'+(ticket?'intake='+encodeURIComponent(ticket):'preview'));return;}
  if(blocked||busy)return;
+ if(reviewOnly){
+  if(!answers[consentStep])return;
+  busy=true;$('form .next').disabled=true;
+  try{
+   const r=await fetch(endpoint+'accept_intake_photos',{method:'POST',headers,body:JSON.stringify({ticket,accept_version:answers[consentStep]})});
+   if(!r.ok||await r.json()!==true)throw Error();
+   if(params.get('next')==='plans'){location.replace('../plans.html#intake='+encodeURIComponent(ticket));return;}
+   $('h1').textContent='Photo permission saved';$('#hint').textContent='Return to your conversation and text READY to continue with your coach.';
+   $('.fields').replaceChildren();$('form .next').hidden=true;$('#status').textContent='';return;
+  }catch{$('#status').textContent='Couldn’t save permission. Text your coach for a fresh link.';$('form .next').disabled=false}
+  finally{busy=false}
+  return;
+ }
  if(index===3){
   const birth=commitBirthday(),today=localToday();
   if(!birth||birth>today)return;
@@ -468,13 +504,18 @@ $('form').onsubmit=async event=>{
    }catch{$('#status').textContent='Couldn’t check your birthday. Try again, or text your coach for a fresh link.';return}
    finally{busy=false;$('.fields').inert=false;$('form .next').disabled=$('.back').disabled=false}
   }
+  if(allowed && ticket){
+   busy=true;$('form .next').disabled=true;
+   try{await loadNotice()}catch{$('#status').textContent='Couldn’t load your coaching details. Please try again.';return}
+   finally{busy=false;$('form .next').disabled=false}
+  }
   if(!allowed){
    blocked=true;document.querySelector('dialog').showModal();
    return;
   }
  }
- if(!answers[index].trim())return;
- if(index<steps.length-1){
+ if(!(answers[index]||'').trim())return;
+ if(index!==21){
   if(index<=10 && answers[11] && !availableGoals().some(([value])=>value===answers[11])){
    answers[11]=answers[12]='';desiredKg=null;
   }
@@ -488,7 +529,7 @@ async function finishSetup(){
  try{
   await prepareSummary(fields,answers[0].trim(),async()=>{
    if(!ticket)return;
- const response=await fetch(endpoint+'finish_coach_intake',{method:'POST',headers,body:JSON.stringify({ticket,client_name:answers[0].trim(),client_sex:answers[1],weekly:answers[2],dob:answers[3],referral:answers[4],calorie_apps:answers[5]==='Yes',fitness_apps:answers[6]==='Yes',height:+heightCm.toFixed(3),weight:+weightKg.toFixed(5),has_trainer:answers[10]==='Yes',goal:answers[11],target_kg:isChangeGoal()?+desiredKg.toFixed(5):null,weekly_lb:isChangeGoal()?paceLb:null,barrier:answers[16],styles:[...selections.workouts],session_length:answers[18],allergies:[...selections.allergies],other_food:selections.allergies.has('Other food allergy')?otherAllergy.trim():null,motivation:answers[20]})});
+ const response=await fetch(endpoint+'complete_adult_intake',{method:'POST',headers,body:JSON.stringify({ticket,accept_version:answers[consentStep],client_name:answers[0].trim(),client_sex:answers[1],weekly:answers[2],dob:answers[3],referral:answers[4],calorie_apps:answers[5]==='Yes',fitness_apps:answers[6]==='Yes',height:+heightCm.toFixed(3),weight:+weightKg.toFixed(5),has_trainer:answers[10]==='Yes',goal:answers[11],target_kg:isChangeGoal()?+desiredKg.toFixed(5):null,weekly_lb:isChangeGoal()?paceLb:null,barrier:answers[16],styles:[...selections.workouts],session_length:answers[18],allergies:[...selections.allergies],other_food:selections.allergies.has('Other food allergy')?otherAllergy.trim():null,motivation:answers[20]})});
  if(!response.ok||await response.json()!==true)throw Error();
  const zone=Intl.DateTimeFormat().resolvedOptions().timeZone;
  if(zone)await fetch(endpoint+'set_client_routine_zone',{method:'POST',headers,body:JSON.stringify({ticket,zone,onboarding:true})}).catch(()=>{});
@@ -521,5 +562,10 @@ function showSummary(){
  $('form .next').textContent='Explore coaching plans';$('form .next').disabled=false;
  $('h1').focus();window.scrollTo(0,0);
 }
-render();
+if(reviewOnly){
+ $('nav').hidden=true;$('form .next').disabled=true;
+ try{await loadNotice();render()}catch{
+  $('h1').textContent='This link is unavailable';$('#hint').textContent='Text your coach for a fresh permission link.';$('form .next').hidden=true;
+ }
+}else render();
 </script></html>

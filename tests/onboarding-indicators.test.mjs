@@ -8,7 +8,7 @@ const source=readFileSync(new URL('../supabase/functions/coach-inbound/index.ts'
 const script=stripTypeScriptTypes(source.replace(/^import .*;$/gm,''));
 const sender='+12025550101', line='+12025550102';
 
-async function greeting({service='iMessage',stage='onboarding',failIndicators=false,failSend=false,processingMs=0,declineTyping=false,content='What’s up, Kenny?',duplicateGreeting=false,check,starterState='done',baseline=false,media='',uploadFails=false}={}) {
+async function greeting({service='iMessage',stage='onboarding',failIndicators=false,failSend=false,processingMs=0,declineTyping=false,content='What’s up, Kenny?',duplicateGreeting=false,check,starterState='done',baseline=false,media='',uploadFails=false,age=30,photoConsent=true}={}) {
   const calls=[];
   let sentBody;
   let handle;
@@ -18,7 +18,7 @@ async function greeting({service='iMessage',stage='onboarding',failIndicators=fa
     from(table){
       const q={select(){return q},eq(){return q},is(){return q},update(values){if(values.photo_saved_at)calls.push('saved photo');return q},
         maybeSingle(){return {data:table==='coaching_jobs'?{state:starterState,attempts:0,next_at:new Date().toISOString()}:{creator_id:'gateway',phone_line:line}}},
-        single(){return {data:table==='coach_client_intake'?{client_key:'client',creator_id:'enrolled-trainer',first_name:'Keith',coaching_paused:false,completed_at:new Date().toISOString(),coaching_processing_consent_at:'test'}:{published_style:{}}}}
+        single(){return {data:table==='coach_client_intake'?{client_key:'client',creator_id:'enrolled-trainer',first_name:'Keith',photo_consent_at:photoConsent?'accepted':null,coaching_paused:false,completed_at:new Date().toISOString(),coaching_processing_consent_at:'test'}:{published_style:{}}}}
       };
       return q;
     },
@@ -27,7 +27,7 @@ async function greeting({service='iMessage',stage='onboarding',failIndicators=fa
         attributed_client_message_gate:{stage,age:baseline?30:undefined,ready:true,first:true,invite:'example'}}[name]};
     }
   };
-  const ctx=vm.createContext({read:async r=>(await r).data,profileFields:'*',generate:async parts=>({message:'Gemini '+JSON.parse(parts[0].text).intent}),createClient:()=>db,Buffer,Response,AbortSignal,console:{warn(){},info(){}},
+  const ctx=vm.createContext({read:async r=>(await r).data,profileFields:'*',modelProfile:()=>({age}),photoPermissionLink:async()=> 'Review photo permission in your onboarding link.',generate:async parts=>({message:'Gemini '+JSON.parse(parts[0].text).intent}),createClient:()=>db,Buffer,Response,AbortSignal,console:{warn(){},info(){}},
     performance:{now:()=>clock},setTimeout:(fn,ms)=>{calls.push('wait '+ms); clock+=ms; fn();},
     pilotTurn:async(db,owner,phone,style,handle,caption,media,send)=>{clock+=processingMs; if(content==='done')return false; await send('Your plan'); return true;},
     Deno:{env:{get:()=>undefined},serve:fn=>handle=fn},fetch:async(url,options)=>{
@@ -79,13 +79,13 @@ test('a definitive provider rejection still lets the reply through',async()=>{
   assert.deepEqual(await greeting({declineTyping:true}),{status:204,calls:['mark-read','read settled','start','send-message']});
 });
 
-test('Gemini drafts the intro and the server attaches the real invitation and DONE instruction',async()=>{
-  await greeting({check:body=>assert.match(body,/Gemini greeting[\s\S]+onboarding\/#example[\s\S]+I’ll text you here when your plan is ready\./)});
+test('onboarding uses a fixed age-first invitation without Gemini',async()=>{
+  await greeting({check:body=>assert.match(body,/confirm you’re 18 or older[\s\S]+onboarding\/#example[\s\S]+I’ll text you here when your plan is ready\./)});
   assert.deepEqual((await greeting({duplicateGreeting:true})).calls,[]);
 });
 test('a completion claim follows the saved stage',async()=>{
   for(const [stage,link] of [['onboarding','onboarding/#example'],['payment','plans.html#intake=example']]){
-    await greeting({content:'done',stage,check:body=>{assert.ok(body.includes('Gemini completion'));assert.ok(body.includes(link));}});
+    await greeting({content:'done',stage,check:body=>{assert.ok(body.includes(stage==='onboarding'?'confirm you’re 18 or older':'Gemini completion'));assert.ok(body.includes(link));}});
   }
   await greeting({content:'I did it',stage:'coach',check:body=>assert.match(body,/onboarding is complete/)});
   assert.ok(!(await greeting({content:'done',stage:'coach',starterState:'queued'})).calls.includes('send-message'));
@@ -131,4 +131,14 @@ test('only a successfully stored, explicitly labeled attachment completes the ba
   assert.ok(!failed.calls.includes('saved photo'));
   const untagged=await greeting({...base,content:'',check:body=>assert.match(body,/resend it with BEFORE/)});
   assert.ok(!untagged.calls.includes('saved photo'));
+});
+
+test('teen and unknown ages cannot receive an AI coaching or payment reply',async()=>{
+  for(const age of [17,null])for(const stage of ['payment','coach']){
+    await greeting({stage,age,check:body=>assert.match(body,/adults 18 and older/)});
+  }
+});
+test('a returning adult must grant photo permission before an attached photo can be stored',async()=>{
+  const result=await greeting({stage:'coach',baseline:true,photoConsent:false,media:'fixture',content:'BEFORE',check:body=>assert.match(body,/Review photo permission/)});
+  assert.ok(!result.calls.includes('saved photo'));
 });
