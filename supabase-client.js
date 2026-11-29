@@ -15,8 +15,33 @@ export async function requireUser(){
 }
 export async function accountPage(){const {data,error}=await db.from('creator_pages').select('*').order('updated_at',{ascending:false}).limit(1).maybeSingle();if(error)throw error;if(!data)throw new Error('Your page is not ready yet. Please sign out and sign back in.');return data;}
 export function publicLink(page){return new URL(page.slug==='matthias'?'matthias.html':'creator.html?slug='+encodeURIComponent(page.slug),location.href).href;}
+function showSessionTransition(message) {
+ const panel = document.createElement('main');
+ const status = document.createElement('p');
+ status.setAttribute('role', 'status');
+ status.textContent = message;
+ const signIn = document.createElement('a');
+ signIn.href = 'signin.html';
+ signIn.textContent = 'Sign in';
+ const signUp = document.createElement('a');
+ signUp.href = 'signup.html';
+ signUp.textContent = 'Create a trainer account';
+ panel.append(status, signIn, document.createTextNode(' · '), signUp);
+ document.body.replaceChildren(panel);
+}
+
 export function protectRestoredPage(){
- window.addEventListener('pagehide',()=>{document.body.style.visibility='hidden'});
- window.addEventListener('pageshow',async e=>{if(e.persisted){try{if(await requireUser())document.body.style.visibility='visible'}catch{location.reload()}}});
- db.auth.onAuthStateChange(event=>{if(event==='SIGNED_OUT'){document.body.replaceChildren();location.replace('signin.html')}});
+ window.addEventListener('pagehide', event => {
+  if (event.persisted) showSessionTransition('Checking your account…');
+ });
+ window.addEventListener('pageshow', event => {
+  // A cached dashboard may belong to a previous login. Load the current session afresh.
+  if (event.persisted) location.reload();
+ });
+ db.auth.onAuthStateChange(event => {
+  if (event === 'SIGNED_OUT') {
+   showSessionTransition('You’re signed out. Opening sign-in…');
+   location.replace('signin.html');
+  }
+ });
 }
