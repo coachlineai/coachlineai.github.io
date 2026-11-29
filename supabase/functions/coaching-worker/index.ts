@@ -66,8 +66,7 @@ async function makePlans(j:any,c:any,style:any){
     const workoutPreview=dayLine(workout);
     const greeting=c.first_name?'You’re all set, '+c.first_name+'!':'You’re all set!';
     const summary=[greeting,mealPreview?'🍽️ '+(clock?'Today’s meal':'First meal idea')+'\n• '+mealPreview:null,workoutPreview?'💪 '+(clock?'Today’s training':'First training day')+'\n• '+workoutPreview:null,
-      clarify?meal:'Your full week is on your dashboard. Text PLAN OK or tell me what you’d change.',
-      adult&&!c.photo_requested_at&&!c.photo_saved_at&&!c.photo_skipped_at?'Want a starting photo for your weekly check-ins? Send a fully clothed photo with BEFORE in the caption, or reply SKIP. Your trainer can view it.':null];
+      clarify?meal:'Your full week is on your dashboard. Text PLAN OK or tell me what you’d change.'];
     messages.push({kind:'coach',body:summary.filter(Boolean).join('\n\n'),withDashboard:true});
     return messages;
   }
