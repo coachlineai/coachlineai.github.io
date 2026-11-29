@@ -1,4 +1,3 @@
-import {requestBeforePhoto} from './before-photo.ts';
 import Stripe from 'npm:stripe@16.12.0';
 import {createClient} from 'npm:@supabase/supabase-js@2.49.8';
 
@@ -29,7 +28,7 @@ async function sandbox(plan:Plan,attempt:string) {
   return reply({url:session.url});
 }
 
-async function reconcile(id:string,stripe:Stripe,retryPhoto=false) {
+async function reconcile(id:string,stripe:Stripe) {
   const database=db();
   const {data:order,error}=await database.from('coaching_orders').select('*').eq('session_id',id).maybeSingle();
   if (error) throw error;
@@ -63,10 +62,6 @@ async function reconcile(id:string,stripe:Stripe,retryPhoto=false) {
   if(readError) throw readError;
   const {data:creator,error:creatorError}=await database.from('coach_preview_sessions').select('phone_line').eq('creator_id',order.creator_id).maybeSingle();
   if(creatorError) throw creatorError;
-  if(current.state==='active' && creator?.phone_line){
-    try {await requestBeforePhoto(database,order.creator_id,order.client_phone || session.customer_details?.phone,creator.phone_line);}
-    catch(err){if(retryPhoto)throw err;console.warn('Starting photo invitation pending');}
-  }
   return {state:current.state,plan:current.plan,amount:current.amount_cents,coachPhone:current.state==='active'?creator?.phone_line:null};
 }
 
@@ -124,7 +119,7 @@ Deno.serve(async req=>{
           sessionId=sessions.data[0]?.id;
         }
       }
-      if(sessionId) await reconcile(sessionId,stripe,true);
+      if(sessionId) await reconcile(sessionId,stripe);
       return reply({received:true});
     }
     const body=await req.json().catch(()=>({}));

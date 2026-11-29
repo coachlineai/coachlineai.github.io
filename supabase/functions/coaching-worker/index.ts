@@ -111,6 +111,13 @@ async function process(j:any){
     const coach=await read(db.from('coach_preview_sessions').select('phone_line,published_style').eq('creator_id',c.creator_id).single());
     coach.phone_line=(await read(db.rpc('pilot_contact_line',{owner_id:c.creator_id,sender:c.phone}))) || coach.phone_line;
     if(!coach.phone_line)throw Error('No messaging line');
+    const needsPhoto=(modelProfile(c).age ?? 0)>=18 && !c.photo_saved_at;
+    const invitation=j.job_key==='dashboard-baseline-invite';
+    const introduction=needsPhoto && j.job_key==='starter';
+    if((invitation && !needsPhoto) || (needsPhoto && (j.input?.routine || j.kind==='friday' || j.kind==='revise'))){
+      await update({state:'done',lease:null});
+      return;
+    }
     if(j.input?.routine){
       const clock=routineClock(c.routine_zone),slot=j.input.routine,day=j.input.day;
       const finish=()=>update({state:'done',lease:null});
@@ -142,12 +149,20 @@ async function process(j:any){
         if(!indicator.ok)console.warn('Starter typing indicator declined',indicator.status);
       }catch{console.warn('Starter typing indicator unavailable');}
     }
-    const batch:Message[]=j.messages||await messages(j,c,coach.published_style);
-    if(!j.messages){
-      if(!batch.length)batch.push(say('dashboard','View your dashboard'));
-      else batch[batch.length-1].withDashboard=true;
-      await update({messages:batch});
+    let batch:Message[];
+    if(introduction || invitation){
+      const step=await read(db.rpc('client_baseline_step',{client:c.client_key}));
+      if(!step){await update({state:'queued',lease:null,next_at:new Date(Date.now()+60000)});return;}
+      const hello='Hey'+(c.first_name?' '+c.first_name:'')+'! I’m '+(step.trainer?'the AI coach for '+step.trainer:'your AI fitness coach')+'. I have your onboarding answers. I’ll use them to guide your meals and training, and you can ask me questions here.';
+      batch=[say('coach',introduction?hello:step.prompt)];
+    }else{
+      batch=j.messages||await messages(j,c,coach.published_style);
+      if(!j.messages){
+        if(!batch.length)batch.push(say('dashboard','View your dashboard'));
+        else batch[batch.length-1].withDashboard=true;
+      }
     }
+    if(!j.messages || introduction || invitation)await update({messages:batch});
     for(let i=j.cursor_index;i<batch.length;i++){
       if(!await canSend(c)){await update({state:'queued',lease:null,next_at:new Date(Date.now()+3600000)});return;}
       if(batch[i].saveOnly){
@@ -160,9 +175,6 @@ async function process(j:any){
       if(batch[i].kind==='workout')content='💪 Workout plan\n\n'+content;
       if(batch[i].withDashboard)content+='\n\nView your dashboard: '+await progressLink(db,c.client_key,'today');
       if(batch[i].kind==='dashboard')content+=': '+await progressLink(db,c.client_key,'today');
-      if(j.kind==='starter' && batch[i].kind==='coach' && batch[i].body.includes('with BEFORE in the caption')) {
-        await read(db.from('coach_client_intake').update({photo_requested_at:new Date().toISOString()}).eq('client_key',c.client_key).is('photo_requested_at',null));
-      }
       await update({state:'sending'});
       sending=true;
       const response=await fetch('https://api.sendblue.co/api/send-message',{method:'POST',
