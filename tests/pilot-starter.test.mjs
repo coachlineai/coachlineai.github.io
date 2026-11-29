@@ -30,6 +30,6 @@ test('verified sandbox client receives meals from the saved profile, workouts, a
   assert.deepEqual(deliveries.map(d=>d.from_number),['test-line']);
   assert.deepEqual(plans.map(p=>[p.kind,p.body]),[['meal','Monday: Rice and beans'],['workout','Monday: Easy strength, 30 minutes']]);
   assert.match(deliveries[0].content,/all set, Sam/);assert.match(deliveries[0].content,/🍽️ First meal idea\n• Rice and beans/);
-  assert.match(deliveries[0].content,/Easy strength/);assert.match(deliveries[0].content,/PLAN OK/);assert.match(deliveries[0].content,/BEFORE in the caption/);
+  assert.match(deliveries[0].content,/Easy strength/);assert.match(deliveries[0].content,/PLAN OK/);assert.doesNotMatch(deliveries[0].content,/starting photo|BEFORE in the caption/i);
   assert.equal(deliveries[0].content.split('progress/#access=test-only').length,2);assert.equal(stored.at(-1).state,'done');
 });
