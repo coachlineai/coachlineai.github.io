@@ -5,11 +5,12 @@ const api='https://kvpngwwaemdjwchslcov.supabase.co/rest/v1/rpc/';
 const key='sb_publishable_Ls2Da1rHiPIT8VR-9RbSGw_FkS_ofgL';
 const valid=/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
 const params=new URLSearchParams(location.hash.slice(1));
-let token=params.get('access');
+const startingGallery=params.has('gallery');
+let token=startingGallery?params.get('gallery'):params.get('access');
 const preview=location.search==='?preview';
 try {
- if(token && valid.test(token)){sessionStorage.setItem('client-progress',token);params.delete('access');history.replaceState(null,'',location.pathname+location.search+(params.has('view')?'#view='+encodeURIComponent(params.get('view')):''));}
- else if(!token)token=sessionStorage.getItem('client-progress');
+ if(!startingGallery && token && valid.test(token)){sessionStorage.setItem('client-progress',token);params.delete('access');history.replaceState(null,'',location.pathname+location.search+(params.has('view')?'#view='+encodeURIComponent(params.get('view')):''));}
+ else if(!startingGallery && !token)token=sessionStorage.getItem('client-progress');
 }catch{}
 const local=d=>[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
 const today=()=>local(new Date());
@@ -93,10 +94,11 @@ function routine(view,day,scope='All'){
  }
  if(scope!=='Meals'){
   const checked=rows('workout_done',day).length>0||rows('burn',day).length>0;
-  if(workout && /^rest(?: day)?[.! ]*$/i.test(workout))el(box,'p','Rest day');
+  const restDay=/^rest\b/i.test(workout||'');
+  if(restDay)el(box,'p','Rest day');
   else if(workout||checked)task('Workout',workout,checked);
   else el(box,'p','Your training session will appear here when your coach shares a plan.','muted');
-  if(workout&&!checked&&day<=today()&&day>=shift(today(),-7)&&!preview){
+  if(workout&&!restDay&&!checked&&day<=today()&&day>=shift(today(),-7)&&!preview){
    const more=el(box,'details');el(more,'summary','Missed this session?');
    const label=el(more,'label','Which day works better?');const pick=el(label,'input');pick.type='date';pick.min=shift(today(),1);pick.max=shift(today(),14);pick.value=pick.min;
    btn(more,'Swap sessions',async e=>{const b=e.currentTarget;b.disabled=true;try{if(!await rpc('swap_client_workouts',{original:day,destination:pick.value}))throw Error();selected=pick.value;tab='Calendar';await refresh();}catch{feedback.textContent='Choose a future day with a scheduled session or rest day.';b.disabled=false;}});
@@ -131,7 +133,7 @@ function loadPhoto(button,id,label){
   if(button.dataset.busy || !button.isConnected)return;
   button.dataset.busy='true';button.textContent='Loading…';
   try{
-   const r=await fetch(api.replace('/rest/v1/rpc/','/functions/v1/client-progress-photo'),{method:'POST',headers:{apikey:key,'Content-Type':'application/json'},cache:'no-store',body:JSON.stringify({ticket:token,eventId:id})});
+   const r=await fetch(api.replace('/rest/v1/rpc/','/functions/v1/client-progress-photo'),{method:'POST',headers:{apikey:key,'Content-Type':'application/json'},cache:'no-store',body:JSON.stringify({ticket:token,eventId:id,gallery:startingGallery})});
    if(!r.ok)throw Error();
    const blob=await r.blob();if(!button.isConnected)return;
    const url=URL.createObjectURL(blob);photoUrls.set(id,url);
@@ -191,6 +193,8 @@ function render(){
  else if(tab==='Calendar'){el(view,'h1','Calendar');calendar(view);}
  else if(tab==='Photos'&&data.adult){
   btn(view,'Back to progress',()=>go('Progress'),'soft');renderPhotoGallery(view,data,galleryUI,true);
+  const notes=data.events.filter(e=>e.kind==='review' && e.body?.startsWith('Trainer feedback ('));
+  if(notes.length){el(view,'h2','Your trainer’s feedback');timeline(view,notes);}
  }else{
   el(view,'h1','Your progress');
   if(data.adult)renderJourney(view,data,{...galleryUI,setUnit:value=>{unit=value;render();},openWeight,loadPhoto,eventDay});
@@ -232,6 +236,15 @@ async function refresh(){
  if(loading)return;loading=true;
  try{
   if(!valid.test(token||''))throw Error('link');
+  if(startingGallery){
+    $('#menu').hidden=true;$('#sidebar').hidden=true;$('#section').textContent='Starting photos';
+    const gallery=await rpc('start_gallery_entries',{});if(!gallery)throw Error('link');
+    data=gallery;clearPhotos();const view=$('#view');view.replaceChildren();
+    renderPhotoGallery(view,data,{card,el,btn,unit,eventDay,loadPhoto},true);
+    const notes=gallery.events.filter(e=>e.kind==='review');
+    if(notes.length){el(view,'h2','Your trainer’s feedback');timeline(view,notes);}
+    $('#status').textContent='';return;
+  }
   const d=await rpc('read_client_progress',{});if(!d)throw Error('link');
   const zone=Intl.DateTimeFormat().resolvedOptions().timeZone;
   data=d;

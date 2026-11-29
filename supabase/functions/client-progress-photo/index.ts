@@ -6,7 +6,7 @@ Deno.serve(async req=>{
   const input=await req.json().catch(()=>null);
   if(!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(input?.ticket||''))return new Response(null,{status:403,headers});
   const db=createClient(Deno.env.get('SUPABASE_URL')!,Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
-  const {data:path,error}=await db.rpc('client_dashboard_image',{ticket:input.ticket,event_id:input.eventId??null});
+  const {data:path,error}=await db.rpc(input.gallery===true?'start_gallery_image':'client_dashboard_image',{ticket:input.ticket,event_id:input.eventId??null});
   if(error||!path)return new Response(null,{status:404,headers});
   const asset=await db.storage.from('client-progress').download(path);
   if(asset.error)return new Response(null,{status:503,headers});

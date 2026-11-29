@@ -54,6 +54,30 @@ export async function openCoachingFeed(client){
     header.append(element('strong',titles[a.kind]||'Activity'),element('time',time(a.created_at)));
     card.append(header,element('p',a.body));
     if(['burn','workout_schedule'].includes(a.kind)&&a.workout_date)card.append(element('small','Workout date · '+a.workout_date));
+    if(a.kind==='meal_log' && a.meal_nutrients){
+      const m=a.meal_nutrients;
+      card.append(element('small',[m.slot,a.kcal+' kcal',m.protein+' g protein',m.carbs+' g carbs',m.fat+' g fat'].filter(Boolean).join(' · ')));
+    }
+    if(a.kind==='progress' && a.photo_view){
+      const details=document.createElement('details'),form=document.createElement('form');
+      details.append(element('summary','Leave feedback'));
+      const label=element('label','Feedback for this client'),input=document.createElement('textarea');
+      input.required=true;input.maxLength=1000;label.append(input);
+      const submit=element('button','Share on client dashboard'),result=element('p','');
+      result.setAttribute('role','status');
+      const request=crypto.randomUUID();
+      form.onsubmit=async event=>{
+        event.preventDefault();
+        if(!input.value.trim() || submit.disabled)return;
+        submit.disabled=true;input.readOnly=true;
+        try{
+          const {error}=await db.rpc('leave_checkin_feedback',{photo_id:a.id,note:input.value.trim(),request_id:request});
+          if(error)throw error;
+          form.replaceChildren(element('p','Feedback shared on the client dashboard.'));
+        }catch{submit.disabled=false;input.readOnly=false;result.textContent='Couldn’t save this feedback. Try again.';}
+      };
+      form.append(label,submit,result);details.append(form);card.append(details);
+    }
     if(a.asset){
       const button=element('button',a.kind==='progress'?'View progress photo':'View workout screenshot');
       button.type='button';
@@ -105,7 +129,7 @@ export async function openCoachingFeed(client){
   const refreshButton=element('button','Refresh activity');
   refreshButton.onclick=()=>refresh();root.prepend(refreshButton);
   const timer=setInterval(()=>{
-    if(!document.hidden&&alive()&&!urls.size&&entries.children.length<=50)refresh();
+    if(!document.hidden&&alive()&&!entries.querySelector('details[open]')&&!urls.size&&entries.children.length<=50)refresh();
   },30000);
   dialog.addEventListener('close',()=>{clearInterval(timer);urls.forEach(url=>URL.revokeObjectURL(url));root.remove();},{once:true});
   await refresh();

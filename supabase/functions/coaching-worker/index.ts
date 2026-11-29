@@ -21,7 +21,7 @@ async function readBurn(j:any,c:any){
   }
   const stamp=String(data.date);
   const parsed=Date.parse(stamp+'T00:00:00Z');
-  const date=/^\d{4}-\d{2}-\d{2}$/.test(stamp)&&Number.isFinite(parsed)&&new Date(parsed).toISOString().slice(0,10)===stamp?stamp:null;
+  const date=/^\d{4}-\d{2}-\d{2}$/.test(stamp)&&Number.isFinite(parsed)&&new Date(parsed).toISOString().slice(0,10)===stamp?stamp:routineClock(c.routine_zone)?.day||null;
   await activity(db,c.client_key,'ocr:'+j.input.hash,'burn','Tracker reported '+data.kcal+' active kcal for this workout.',{asset:j.input.asset,kcal:data.kcal,workout_date:date});
   return [say('coach','Logged '+data.kcal+' active kcal from your workout screenshot.')];
 }
@@ -140,20 +140,28 @@ async function process(j:any){
       const clock=routineClock(c.routine_zone),slot=j.input.routine,day=j.input.day;
       const finish=()=>update({state:'done',lease:null});
       if(!c.routine_reminders || clock?.day!==day || Date.parse(j.input.expires)<=Date.now()){await finish();return;}
-      const workout=slot==='Workout';
+      const trainingPlan=slot==='Training plan';
+      const workout=slot==='Workout'||trainingPlan;
       const logged=await read(db.from('client_activity').select('body,kind,meal_nutrients').eq('client_id',c.client_key).eq('workout_date',day).in('kind',workout?['workout_done','burn']:['meal_done','meal_log']));
-      if(logged.some((e:any)=>workout||(e.kind==='meal_done'&&e.body===slot)||e.meal_nutrients?.slot===slot)){await finish();return;}
+      const hasEvidence=logged.some((e:any)=>workout?e.kind==='burn':e.kind==='meal_log'&&e.meal_nutrients?.slot===slot);
+      const reported=logged.some((e:any)=>workout?e.kind==='workout_done':e.kind==='meal_done'&&e.body===slot);
+      if(!trainingPlan && (hasEvidence || reported && !j.input.followup)){await finish();return;}
       const plans=await currentPlans(db,c.client_key);
       const line=(workout?plans.workout:plans.meal).split('\n').find((s:string)=>s.startsWith(clock!.weekday+':'))?.split(':').slice(1).join(':').trim();
       const moved=workout?await read(db.from('client_activity').select('body').eq('client_id',c.client_key).eq('workout_date',day).eq('kind','workout_schedule').order('id',{ascending:false}).limit(1)):[];
       const session=moved[0]?.body||line;
-      if(workout){
+      if(trainingPlan){
+        if(!session){await finish();return;}
+        j.input.message='Your training plan for today: '+session;
+      }else if(workout){
         if(!session||/^rest\b/i.test(session)){await finish();return;}
-        j.input.message='How did today’s session go? '+session+' Reply WORKOUT DONE to log it. If today didn’t work, which day fits better? You can swap sessions on your calendar.';
+        j.input.message=(reported?'Workout marked complete.':j.input.followup?'Checking in on today’s workout: '+session:'Today’s workout: '+session)+
+          ' Send your Apple Watch or fitness-app workout screenshot captioned BURN, showing active calories for this session. If you need today off, text REST DAY.';
       }else{
         const dish=line?.split('|').map((s:string)=>s.trim()).find((s:string)=>s.toLowerCase().startsWith(slot.toLowerCase()+':'))?.slice(slot.length+1).trim();
         if(!line){await finish();return;}
-        j.input.message=slot+' check-in'+(dish?' · '+dish:'. What’s on your plate?')+'\n\nOnce you’ve eaten, text '+slot.toUpperCase()+' DONE to check it off.';
+        j.input.message=(reported?slot+' marked complete':slot+(j.input.followup?' follow-up':' check-in'))+(dish?' · '+dish:'')+
+          '. Send a food photo captioned LOG MEAL '+slot.toUpperCase()+' so I can estimate and log your macros.';
       }
     }
     if(!await canSend(c)){await update({state:'queued',lease:null,next_at:new Date(Date.now()+3600000)});return;}

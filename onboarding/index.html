@@ -43,6 +43,7 @@ const params=new URLSearchParams(location.hash.slice(1));
 const reviewOnly=params.has('review');
 const ticket=reviewOnly?params.get('review'):location.hash.slice(1);
 const consentStep=22;
+let dailyReminderOptIn=false;
 let assignedTrainer='your assigned fitness trainer';
 const sources=['TikTok','X','Google','YouTube','Instagram'].map(name=>[name,'<img width="25" height="25" src="../assets/referrals/'+name.toLowerCase()+'.svg" alt="">']).concat([['Friend or family','❤️'],['Other','💬']]);
 const yesNo=[['Yes','✓'],['No','−']];
@@ -426,6 +427,12 @@ function render(){
    copy.textContent='I agree to Coachline storing my front, back and side photos for my starting set and Friday check-ins. '+(assignedTrainer==='your assigned fitness trainer'?'My assigned fitness trainer':assignedTrainer)+' can view them, and Google Gemini can process them to compare my progress.';
    box.onchange=()=>{answers[consentStep]=box.checked?'progress-photos-v2':'';$('form .next').disabled=!box.checked;};
    label.append(box,copy);fields.append(label);
+   if(!reviewOnly){
+     const reminders=document.createElement('label'),opt=document.createElement('input');
+     opt.type='checkbox';opt.checked=dailyReminderOptIn;opt.onchange=()=>{dailyReminderOptIn=opt.checked;};
+     reminders.append(opt,document.createTextNode('Text me daily meal and workout check-ins, including a follow-up for missing logs. I can turn these off in my dashboard.'));
+     fields.append(reminders);
+   }
    const detail=document.createElement('p');detail.textContent='Fitted workout clothes are fine. You can keep your face out of the picture. You can leave setup before paying or text PHOTOS OFF later to withdraw permission for future photo use.';fields.append(detail);
  }
  if(index===7)trend(fields);
@@ -532,7 +539,7 @@ async function finishSetup(){
  const response=await fetch(endpoint+'complete_adult_intake',{method:'POST',headers,body:JSON.stringify({ticket,accept_version:answers[consentStep],client_name:answers[0].trim(),client_sex:answers[1],weekly:answers[2],dob:answers[3],referral:answers[4],calorie_apps:answers[5]==='Yes',fitness_apps:answers[6]==='Yes',height:+heightCm.toFixed(3),weight:+weightKg.toFixed(5),has_trainer:answers[10]==='Yes',goal:answers[11],target_kg:isChangeGoal()?+desiredKg.toFixed(5):null,weekly_lb:isChangeGoal()?paceLb:null,barrier:answers[16],styles:[...selections.workouts],session_length:answers[18],allergies:[...selections.allergies],other_food:selections.allergies.has('Other food allergy')?otherAllergy.trim():null,motivation:answers[20]})});
  if(!response.ok||await response.json()!==true)throw Error();
  const zone=Intl.DateTimeFormat().resolvedOptions().timeZone;
- if(zone)await fetch(endpoint+'set_client_routine_zone',{method:'POST',headers,body:JSON.stringify({ticket,zone,onboarding:true})}).catch(()=>{});
+ if(zone)await fetch(endpoint+'set_initial_routine',{method:'POST',headers,body:JSON.stringify({ticket,zone,reminders:dailyReminderOptIn})}).catch(()=>{});
  void attachPageClick();
   });
   back.disabled=false;btn.hidden=false;showSummary();
@@ -559,6 +566,19 @@ function showSummary(){
  const macros=macroTargets({age:clientAge(),weightKg,workouts:answers[2],goal:answers[11]},visibleEnergy);
  renderSummary(fields,{rows,energy:visibleEnergy,macros,targetDate:changing?date.toLocaleDateString(undefined,{month:'long',day:'numeric',year:'numeric'}):null,goal:answers[11],direction:answers[11]==='Lose weight'?'lose':'gain',change:changing?(Math.abs(desiredKg-weightKg)/(units.weight==='lbs'?LB_KG:1)).toFixed(1):'',units:units.weight,teen,name:answers[0].trim()});
  $('nav').hidden=true;$('#status').textContent=ticket?'Your profile is saved for your coach.':'Preview · Your answers are only shown here.';
+ if(ticket){
+   const reply=document.createElement('a');
+   reply.textContent='Send DONE in Messages';
+   const hint=document.createElement('p');
+   hint.textContent='Return to the same Messages conversation and send DONE for your starting photo guide.';
+   fields.append(hint);
+   fetch(endpoint+'onboarding_reply_line',{method:'POST',headers,body:JSON.stringify({ticket})})
+     .then(r=>r.ok?r.json():null).then(line=>{
+       if(/^\+[1-9]\d{7,14}$/.test(line) && hint.isConnected){
+         reply.href='sms:'+line+'?body=DONE';hint.append(document.createElement('br'),reply);
+       }
+     }).catch(()=>{});
+ }
  $('form .next').textContent='Explore coaching plans';$('form .next').disabled=false;
  $('h1').focus();window.scrollTo(0,0);
 }

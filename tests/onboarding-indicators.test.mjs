@@ -30,7 +30,7 @@ async function greeting({service='iMessage',stage='onboarding',failIndicators=fa
         attributed_client_message_gate:{stage,age:baseline?30:undefined,ready:true,first:true,invite:'example'}}[name]};
     }
   };
-  const ctx=vm.createContext({crypto,read:async r=>{const result=await r;if(result.error)throw Error();return result.data},profileFields:'*',modelProfile:()=>({age}),photoPermissionLink:async()=> 'Review photo permission in your onboarding link.',generate:async parts=>parts[0].inlineData?{view:detected,reason:detected==='invalid'?'framing':'ok',facing:'left'}:({message:'Gemini '+JSON.parse(parts[0].text).intent}),createClient:()=>db,Buffer,Response,AbortSignal,console:{warn(){},info(){}},
+  const ctx=vm.createContext({crypto,activity:async()=>{},read:async r=>{const result=await r;if(result.error)throw Error();return result.data},profileFields:'*',modelProfile:()=>({age}),photoPermissionLink:async()=> 'Review photo permission in your onboarding link.',generate:async parts=>parts[0].inlineData?{view:detected,reason:detected==='invalid'?'framing':'ok',facing:'left'}:({message:'Gemini '+JSON.parse(parts[0].text).intent}),createClient:()=>db,Buffer,Response,AbortSignal,console:{warn(){},info(){}},
     performance:{now:()=>clock},setTimeout:(fn,ms)=>{calls.push('wait '+ms); clock+=ms; fn();},
     pilotTurn:async(db,owner,phone,style,handle,caption,media,send)=>{clock+=processingMs; if(content==='done')return false; await send('Your plan'); return true;},
     Deno:{env:{get:()=>undefined},serve:fn=>handle=fn},fetch:async(url,options)=>{
@@ -83,12 +83,12 @@ test('a definitive provider rejection still lets the reply through',async()=>{
 });
 
 test('onboarding uses a fixed age-first invitation without Gemini',async()=>{
-  await greeting({check:body=>assert.match(body,/confirm you’re 18 or older[\s\S]+onboarding\/#example[\s\S]+I’ll text you here when your plan is ready\./)});
+  await greeting({check:body=>assert.match(body,/confirm you’re 18 or older[\s\S]+onboarding\/#example[\s\S]+come back here and send DONE\./)});
   assert.deepEqual((await greeting({duplicateGreeting:true})).calls,[]);
 });
 test('a completion claim follows the saved stage',async()=>{
-  for(const [stage,link] of [['onboarding','onboarding/#example'],['payment','plans.html#intake=example']]){
-    await greeting({content:'done',stage,check:body=>{assert.ok(body.includes(stage==='onboarding'?'confirm you’re 18 or older':'Gemini completion'));assert.ok(body.includes(link));}});
+  for(const [stage,link] of [['onboarding','onboarding/#example'],['payment','photo-guide/']]){
+    await greeting({content:'done',stage,check:body=>{assert.ok(body.includes(stage==='onboarding'?'confirm you’re 18 or older':'Your onboarding is saved'));assert.ok(body.includes(link));}});
   }
   await greeting({content:'I did it',stage:'coach',check:body=>assert.match(body,/onboarding is complete/)});
   assert.ok(!(await greeting({content:'done',stage:'coach',starterState:'queued'})).calls.includes('send-message'));
@@ -146,4 +146,9 @@ test('teen and unknown ages cannot receive an AI coaching or payment reply',asyn
 test('a returning adult must grant photo permission before an attached photo can be stored',async()=>{
   const result=await greeting({stage:'coach',baseline:true,photoConsent:false,media:'fixture',content:'BEFORE',check:body=>assert.match(body,/Review photo permission/)});
   assert.ok(!result.calls.includes('saved photo'));
+});
+
+test('READY opens onboarding, and DONE after saving asks for starting photos before checkout',async()=>{
+  await greeting({content:'ready',check:body=>{assert.match(body,/onboarding\/#example/);assert.match(body,/send DONE/);}});
+  await greeting({content:'done',stage:'payment',check:body=>{assert.match(body,/FRONT, BACK or SIDE/);assert.doesNotMatch(body,/plans.html/);}});
 });
