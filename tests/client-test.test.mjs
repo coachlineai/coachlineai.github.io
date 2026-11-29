@@ -15,6 +15,14 @@ test('published dashboard QR and tap both open the public client signup for this
     assert.equal(card.children[1].href, 'page-editor.html');
     renderClientTest(card, null, true);
     assert.equal(card.children[1].href, 'dashboard.html');
+    for (const failedLookup of [false,true]) {
+      renderClientTest(card, null, failedLookup, 'matthias');
+      const [graphic,link]=card.children;
+      assert.equal(link.href,'https://example.invalid/join.html?test=matthias');
+      const expected=qrCode(0,'M');
+      expected.addData(link.href);expected.make();
+      assert.equal(graphic.innerHTML,expected.createSvgTag({cellSize:5,margin:20,scalable:true}));
+    }
     for (const slug of ['matthias', 'coach-second']) {
       renderClientTest(card, slug);
       const [graphic, link] = card.children;
