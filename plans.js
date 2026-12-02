@@ -72,12 +72,24 @@ function draw(){
   }
   showTerms();
 }
+let waitingForVerification=false;
+let checkingVerification=false;
+async function refreshVerification(){
+  if(!waitingForVerification || checkingVerification || document.hidden)return;
+  checkingVerification=true;
+  try{await load();}catch{note.textContent='Couldn’t check verification. We’ll try again shortly.';}
+  finally{checkingVerification=false;}
+}
+setInterval(refreshVerification,15000);
+document.addEventListener('visibilitychange',refreshVerification);
 async function load(){
   if(preview){sessionStorage.removeItem('coachline-preview-line');prices={week:799,year:3199,once:9999,reference:38388};available=true;pay.textContent='Preview checkout';note.textContent='Try checkout without making a payment.';}
   else if(legacy){
     throw Error('Text your coach for your current pilot checkout link.');
   }else if(ticket||offer){
     const result=await billing('prices');
+    waitingForVerification=Boolean(result.verificationPending);
+    document.querySelector('#retry').hidden=!waitingForVerification;
     if(result.reviewPhotos){location.replace('./onboarding/#review='+encodeURIComponent(ticket)+'&next=plans');return;}
     const messages=document.querySelector('#messages');
     const hasLine=/^\+[1-9]\d{7,14}$/.test(result.coachPhone);
@@ -97,7 +109,7 @@ async function load(){
     prices=result.prices;available=result.available;
     needsConsent=available&&result.sandbox;document.querySelector('#optin').hidden=!needsConsent;
     pay.textContent='Continue to test checkout';
-    if(result.verificationPending){note.textContent='Finish messaging verification from your coach’s published page, then reload to continue.';document.querySelector('#retry').hidden=false;draw();return;}
+    if(result.verificationPending){note.textContent='Finish messaging verification from your coach’s page. Your checkout will unlock here automatically.';document.querySelector('#retry').hidden=false;draw();return;}
     document.querySelector('#messages').hidden=available;
     note.textContent=available?'Stripe test checkout · Use a test card.':(ticket?'Your profile is saved. ':'')+'Your coach is still setting up payments.';
   }else throw Error('Open the personal link from your coaching conversation to see your plans.');
@@ -132,5 +144,5 @@ pay.onclick=async()=>{
     note.textContent=err.message;pay.disabled=!available || (needsConsent&&!consent.checked);plans.disabled=false;
   }
 };
-window.addEventListener('pageshow',event=>{if(event.persisted && available){pay.disabled=false;plans.disabled=false;note.textContent='';}});
+window.addEventListener('pageshow',event=>{if(event.persisted && available){showTerms();plans.disabled=false;note.textContent='';}});
 load().catch(err=>{note.textContent=err.message;document.querySelector('#retry').hidden=false;pay.disabled=true;});
