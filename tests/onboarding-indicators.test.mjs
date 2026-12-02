@@ -25,12 +25,13 @@ async function greeting({service='iMessage',stage='onboarding',failIndicators=fa
       return q;
     },
     rpc(name){
+      if(name==='claim_client_chat_turn')calls.push('general photo chat');
       if(name==='save_coach_photo_view')calls.push('saved '+detected);
       return {data:{coach_photo_set:{key:'starting',missing},save_coach_photo_view:{result:'saved',missing:missing.filter(v=>v!==detected)},client_baseline_step:baseline?{introduced:true,prompt:'Your illustrated photo guide: https://coachlineai.github.io/photo-guide/ — send FRONT, BACK or SIDE for Kenny.'}:null,claim_setup_greeting:!duplicateGreeting,claim_client_phone_turn:'claimed',issue_client_progress_link:'example',client_message_owner:'creator',pilot_client_ready:false,coach_has_paid_access:false,
         attributed_client_message_gate:{stage,age:baseline?30:undefined,ready:true,first:true,invite:'example'}}[name]};
     }
   };
-  const ctx=vm.createContext({crypto,activity:async()=>{},read:async r=>{const result=await r;if(result.error)throw Error();return result.data},profileFields:'*',modelProfile:()=>({age}),photoPermissionLink:async()=> 'Review photo permission in your onboarding link.',generate:async parts=>parts[0].inlineData?{view:detected,reason:detected==='invalid'?'framing':'ok',facing:'left'}:({message:'Gemini '+JSON.parse(parts[0].text).intent}),createClient:()=>db,Buffer,Response,AbortSignal,console:{warn(){},info(){}},
+  const ctx=vm.createContext({crypto,captureCycle:async()=>false,activity:async()=>{},read:async r=>{const result=await r;if(result.error)throw Error();return result.data},profileFields:'*',modelProfile:()=>({age}),photoPermissionLink:async()=> 'Review photo permission in your onboarding link.',generate:async parts=>parts[0].inlineData?{view:detected,reason:detected==='invalid'?'framing':'ok',facing:'left'}:({message:'Gemini '+JSON.parse(parts[0].text).intent}),createClient:()=>db,Buffer,Response,AbortSignal,console:{warn(){},info(){}},
     performance:{now:()=>clock},setTimeout:(fn,ms)=>{calls.push('wait '+ms); clock+=ms; fn();},
     pilotTurn:async(db,owner,phone,style,handle,caption,media,send)=>{clock+=processingMs; if(content==='done')return false; await send('Your plan'); return true;},
     Deno:{env:{get:()=>undefined},serve:fn=>handle=fn},fetch:async(url,options)=>{
@@ -130,7 +131,7 @@ test('photo submissions validate orientation and save only new matching views',a
   const base={stage:'coach',baseline:true,media:'fixture',content:'FRONT'};
   const saved=await greeting({...base,check:body=>assert.match(body,/Saved your front view.*back, side/)});
   assert.ok(saved.calls.includes('saved front'));
-  for(const [args,pattern] of [[{detected:'back'},/looks like a back/],[{detected:'invalid'},/Step back/],[{missing:['back','side']},/already saved/],[{uploadFails:true},/couldn’t finish saving/],[{content:''},/resend it with FRONT/]]){
+  for(const [args,pattern] of [[{detected:'back'},/looks like a back/],[{detected:'invalid'},/Step back/],[{missing:['back','side']},/already saved/],[{uploadFails:true},/couldn’t finish saving/],[{content:'',photoConsent:false},/Review photo permission|resend it with FRONT/]]){
     const result=await greeting({...base,...args,check:body=>assert.match(body,pattern)});
     assert.ok(!result.calls.some(call=>call.startsWith('saved ')));
   }
@@ -152,4 +153,10 @@ test('a returning adult must grant photo permission before an attached photo can
 test('READY opens onboarding, and DONE after saving asks for starting photos before checkout',async()=>{
   await greeting({content:'ready',check:body=>{assert.match(body,/onboarding\/#example/);assert.match(body,/send DONE/);}});
   await greeting({content:'done',stage:'payment',check:body=>{assert.match(body,/FRONT, BACK or SIDE/);assert.doesNotMatch(body,/plans.html/);}});
+});
+
+test('uncaptioned photos can reach meal and equipment analysis before baseline completion',async()=>{
+  const result=await greeting({stage:'coach',baseline:true,media:'fixture',content:''});
+  assert.ok(result.calls.includes('general photo chat'));
+  assert.ok(!result.calls.includes('saved front'));
 });
