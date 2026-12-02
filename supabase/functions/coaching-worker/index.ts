@@ -179,7 +179,9 @@ async function process(j:any){
     if(introduction || invitation){
       const step=await read(db.rpc('client_baseline_step',{client:c.client_key}));
       if(!step){await update({state:'queued',lease:null,next_at:new Date(Date.now()+60000)});return;}
-      const hello='Hey'+(c.first_name?' '+c.first_name:'')+'! I’m '+(step.trainer?'the AI coach for '+step.trainer:'your AI fitness coach')+'. I have your onboarding answers. I’ll use them to guide your meals and training, and you can ask me questions here. Here’s your illustrated photo guide: https://coachlineai.github.io/photo-guide/';
+      const customGreeting=coach.published_style?.greetingExample;
+      const greeting=typeof customGreeting==='string' && customGreeting.trim() ? customGreeting.trim().slice(0,160) : 'Hey'+(c.first_name?' '+c.first_name:'')+'!';
+      const hello=greeting+' I’m '+(step.trainer?'the AI coach for '+step.trainer:'your AI fitness coach')+'. I have your onboarding answers. I’ll use them to guide your meals and training, and you can ask me questions here. Here’s your illustrated photo guide: https://coachlineai.github.io/photo-guide/';
       batch=[say('coach',introduction?hello:c.photo_consent_version==='progress-photos-v2' && c.photo_consent_at?step.prompt:'Your photo guide: https://coachlineai.github.io/photo-guide/\n\n'+await photoPermissionLink(db,c.client_key))];
     }else{
       batch=j.messages||await messages(j,c,coach.published_style);
