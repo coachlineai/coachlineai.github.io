@@ -15,6 +15,18 @@ export const exerciseDemos: Record<string,string> = {
   'bodyweight squat': 'https://www.youtube.com/shorts/tIJu7sH6iIc'
 };
 
+// A caption can identify a requested tutorial even if neither model can inspect the photo.
+export function offlinePhotoReply(caption:string){
+  const normalized=caption.toLowerCase().replace(/\s+/g,' ').trim();
+  const squat=/\bbarbell (?:back )?squats?\b/.test(normalized);
+  const exercise=squat?'barbell back squat':Object.keys(exerciseDemos).find(name=>normalized.includes(name));
+  if(exercise && !/\b(pain|hurt|injur\w*|safe|symptoms?)\b/.test(normalized))return {
+    answer:'I couldn’t inspect this photo. Since you asked about '+exercise+', here’s the demo. If you’re unsure how this rack or machine is set up, ask gym staff to show you before loading it.',
+    demo:exerciseDemos[exercise]
+  };
+  return {answer:'I couldn’t inspect the photo just now. For a calorie estimate, text the food or drink and serving size. For equipment help, text the machine label or exercise name.',demo:''};
+}
+
 const tutorials: Record<string,string> = {
   ...exerciseDemos,
   'cocoa overnight oats': 'https://www.youtube.com/shorts/dDqtAlywpKU',

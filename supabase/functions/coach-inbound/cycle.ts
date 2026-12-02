@@ -38,9 +38,11 @@ export async function currentPlans(db:Database,id:string){
 }
 // Retry inference only. Message delivery and writes stay outside this loop.
 export async function modelRequest(url:string,options:RequestInit,timeoutMs:number){
+  const alternate=url.includes('/gemini-3.5-flash-lite:')?'gemini-3.6-flash':'gemini-3.5-flash-lite';
+  const backupUrl=url.replace(/\/models\/[^/]+:generateContent$/,'/models/'+alternate+':generateContent');
   for(let attempt=0;;attempt++){
     try{
-      const res=await fetch(url,{...options,signal:AbortSignal.timeout(timeoutMs)});
+      const res=await fetch(attempt?backupUrl:url,{...options,signal:AbortSignal.timeout(timeoutMs)});
       if(attempt || ![408,429,500,502,503,504].includes(res.status))return res;
       await res.body?.cancel();
     }catch(error){if(attempt)throw error;}

@@ -1,5 +1,5 @@
 import {checkPhoto,photoCaption,photoGuide} from './photo-check.ts';
-import {exerciseDemos, visualInstructions, mealVisualReply} from './visuals.ts';
+import {offlinePhotoReply, exerciseDemos, visualInstructions, mealVisualReply} from './visuals.ts';
 import {pilotTurn} from './pilot-chat.ts';
 import {rasterPng} from './media-decode.ts';
 import {modelRequest,generate,consentCopy, activity, captureCycle, dailyAccountability, routineClock, currentPlans, modelProfile, profileFields, photoPermissionLink, read} from './cycle.ts';
@@ -561,7 +561,8 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
       if (!media) throw error;
       demo = '';
       console.warn('Photo processing failed', photoStage, error instanceof Error && /^(media source|media unavailable|photo too large|unsupported attachment|empty model reply|model HTTP [0-9]{3})$/.test(error.message) ? error.message : 'request failed');
-      answer = photoStage === 'analysis' ? 'I received the photo, but the image analysis didn’t finish. Please try it again in a moment.' : 'I couldn’t read that photo. Try a smaller photo or screenshot, or describe what’s in it and what you’d like to know.';
+      if(photoStage==='analysis')({answer,demo}=offlinePhotoReply(caption));
+      else answer='I couldn’t read that photo. Try a smaller photo or screenshot, or describe what’s in it and what you’d like to know.';
     }
     const prefix = media && answer.match(/^(\p{Extended_Pictographic}\uFE0F?)\s+(?=\S)/u);
     if (prefix && foodEmoji.has(prefix[1].replace('\uFE0F','')) && supportsIndicators(m.service)) {
