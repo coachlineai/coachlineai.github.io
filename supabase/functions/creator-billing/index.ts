@@ -1,3 +1,4 @@
+import {liveBilling} from './live.ts';
 import {createClient} from 'npm:@supabase/supabase-js@2.49.8';
 
 const site='https://coachlineai.github.io';
@@ -10,13 +11,7 @@ Deno.serve(async req=>{
   const url=Deno.env.get('SUPABASE_URL')!;
   try{
     const body=await req.json(), action=body.action;
-    if(action==='status'){
-      const userDb=createClient(url,Deno.env.get('SUPABASE_ANON_KEY')!,{global:{headers:{Authorization:req.headers.get('Authorization')||''}}});
-      if(!(await userDb.auth.getUser()).data.user)return json({error:'Please sign in.'},401);
-      const rows=await read(userDb.rpc('creator_sandbox_payments'));
-      const payments=rows.map((r:any)=>({date:r.day,client:{name:r.first_name||'Client'},type:'Pilot '+({week:'weekly',year:'annual',once:'lifetime'}[r.plan as string]||'plan'),status:'Paid',paid:r.cents,refunded:0,earnings:r.cents-Math.round(r.cents*.2)}));
-      return json({state:'sandbox',live:false,clients:rows.length,total:payments.reduce((n:number,p:any)=>n+p.earnings,0),entries:payments.map((p:any)=>({date:p.date,net:p.earnings})),payments,payouts:[]});
-    }
+    if(['status','connect','checkout'].includes(action))return liveBilling(req,body);
     if(!['intake-prices','intake-simulate','intake-checkout'].includes(action))return json({error:'Pilot checkout is available through a personal onboarding link.'},409);
     if(!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(body.ticket||''))return json({error:'Open your personal setup link.'},400);
     const admin=createClient(url,Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
@@ -34,6 +29,12 @@ Deno.serve(async req=>{
     if(active)return action==='intake-prices'?json({active:true,coachPhone:line}):json({line,active:true});
     const quote=action==='intake-prices';
     if(!quote && (!ready||body.consent!==true))return json({error:ready?'Agree to personalized coaching to continue.':'Send the verification text from your coach’s page, then try again.'},409);
+    if(!await read(admin.rpc('launch_self_test',args))){
+      if(action==='intake-simulate')return json({error:'Choose a live coaching plan.'},409);
+      if(!quote && body.liveConsent!==true)return json({error:'Reload your plans and confirm the live payment.'},409);
+      if(!ready)return json({live:true,prices:{week:configured?.weekly_cents??799,year:Math.round((configured?.annual_cents??38388)/12),once:9999},available:false,verificationPending:true});
+      return liveBilling(req,body,c);
+    }
     const key=Deno.env.get('STRIPE_TEST_SECRET_KEY')||'';
     const hosted=/^(sk|rk)_test_/.test(key) && Boolean(Deno.env.get('STRIPE_TEST_WEBHOOK_SECRET')?.startsWith('whsec_'));
     const reference=configured?.annual_cents??38388;

@@ -57,7 +57,7 @@ export async function initBilling(user, updateIncome) {
       if (!data.url) throw Error('Checkout is unavailable. Please retry.');
       const link=byId('checkout-link');
       link.hidden=false;link.value=data.url;link.select();
-      feedback.textContent='Share this link with one client. It expires in 24 hours.';
+      feedback.textContent='Share this link to register for coaching or join your waitlist.';
     } catch(err) {feedback.textContent=err.message;}
     finally {await refresh();}
   };
@@ -86,7 +86,7 @@ export async function initBilling(user, updateIncome) {
     if (error) throw error;
     price.value=((data?.weekly_cents ?? 799)/100).toFixed(2);
     annualPrice.value=((data?.annual_cents ?? 38388)/100).toFixed(2);
-    oneTimePrice.value=((data?.one_time_cents ?? 12000)/100).toFixed(2);
+    oneTimePrice.value='99.99';
     price.disabled=annualPrice.disabled=false;updateAnnualPreview();save.querySelector('button').disabled=false;
   };
   loadPrice().catch(()=>{feedback.textContent='Could not load pricing. Reload to retry.';});

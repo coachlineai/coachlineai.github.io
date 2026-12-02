@@ -23,13 +23,16 @@ export async function updateCoachingCounts(){
   badge.textContent=data.unread;
   badge.hidden=!data.unread;
   badge.parentElement.setAttribute('aria-label',data.unread?'Clients, '+data.unread+' with new activity':'Clients');
+  const launch=await db.rpc('creator_launch_counts');
+  if(!launch.error && launch.data){
+    document.querySelector('#waiting').textContent=launch.data.waiting;
+    document.querySelector('.invite progress').value=launch.data.signups;
+    document.querySelector('#pilot-joined').textContent=launch.data.signups+' of 8 spots reserved';
+  }
   if(pilot.error || !pilot.data) return;
   document.querySelector('#creator-pilot-total').textContent=pilot.data.mine;
   document.querySelector('#active-clients').textContent=pilot.data.active;
-  const progress=document.querySelector('.invite progress');
-  progress.value=Math.min(pilot.data.filled,progress.max);
-  const count=document.querySelector('#pilot-joined');
-  count.textContent=pilot.data.filled+' of '+progress.max+' pilot spots filled';
+
 }
 export function startCoachingCounts(){
   updateCoachingCounts();

@@ -27,6 +27,16 @@ async function prefillCreatorPhone() {
   if (typeof phone === 'string' && !field.value && document.activeElement !== field)
     field.value = normalizeCreatorPhone(phone) || '';
 }
+let waitlist=false;
+function showWaitlist(){
+  waitlist=true;
+  id('heading').textContent='Join the coaching waitlist';
+  id('submit').textContent='Join waitlist';
+  id('agree-copy').textContent=' I agree to let Coachline keep my number and contact me about an opening.';
+  id('agree').checked=false;
+  id('status').textContent='All eight spots are reserved. Joining the waitlist is free.';
+}
+if(name && !privateTest && (await publicDb.rpc('launch_is_full',{page_slug:slug})).data)showWaitlist();
 let timer;
 let polls=0;
 async function check(ref) {
@@ -65,8 +75,18 @@ id('signup').onsubmit=async e=>{
   const mobile=normalizeCreatorPhone(id('mobile').value);
   if(!mobile){id('status').textContent='Enter a mobile number with its country code.';return;}
   id('submit').disabled=true;
+  if(waitlist){
+    const {data,error}=await publicDb.rpc('join_launch_waitlist',{page_slug:slug,mobile,consent:id('agree').checked,old_enough:id('age').checked});
+    if(error && !privateTest && error.message.includes('pilot spots')){showWaitlist();id('submit').disabled=false;return;}
+  if(error){id('status').textContent='Could not join the waitlist. Try again.';id('submit').disabled=false;return;}
+    if(data==='waiting'){id('signup').hidden=true;id('status').textContent='You’re on the waitlist. No payment is due.';return;}
+    waitlist=false;id('agree-copy').textContent=' I agree to messaging verification and coaching texts. I can text STOP anytime.';
+    id('heading').textContent='Start coaching with '+name;id('agree').checked=false;id('submit').textContent='Set up messaging';id('submit').disabled=false;
+    id('status').textContent='You can continue registration. Confirm messaging consent to proceed.';return;
+  }
   const ref=crypto.randomUUID();
   const {error}=await (privateTest?db:publicDb).rpc(privateTest?'request_creator_self_test':'request_client_messaging',{page_slug:slug,mobile,consent:id('agree').checked,old_enough:id('age').checked,browser_ref:ref});
+  if(error && !privateTest && error.message.includes('pilot spots')){showWaitlist();id('submit').disabled=false;return;}
   if(error){id('status').textContent=privateTest && error.message.includes('signup mobile')?'Use the mobile number registered with this creator account.':error.message.includes('pilot spots')?'All eight pilot spots have been reserved.':'Messaging setup could not start. Please try again.';id('submit').disabled=false;return;}
   id('signup').hidden=true;id('status').textContent='We’re setting up your number. Keep this page open until the Messages button appears.';
   clearTimeout(timer);await check(ref);

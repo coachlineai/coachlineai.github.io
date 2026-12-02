@@ -5,14 +5,14 @@ import {stripTypeScriptTypes} from 'node:module';
 import vm from 'node:vm';
 const source=readFileSync(new URL('../supabase/functions/creator-billing/index.ts',import.meta.url),'utf8').replace(/^import .*;$/gm,'');
 const ticket='11111111-1111-4111-8111-111111111111';
-function fixture({ready=true,key='',record=true,birth='1994-01-01',photos=true}={}){
+function fixture({ready=true,key='',record=true,birth='1994-01-01',photos=true,self=true}={}){
  let serve;const recorded=[],calls=[];
  const db={
    from(table){return {select(){return this},eq(){return this},not(){return this},gte(){return this},maybeSingle(){return {data:table==='coach_pricing'?null:record?{client_key:'client',creator_id:'creator',phone:'test',birth_date:birth,photo_consent_at:photos?'accepted':null}:null}}}},
-   rpc(name,args){if(name==='confirm_test_checkout')recorded.push(args);return {data:({pilot_client_ready:ready,coach_has_paid_access:false,pilot_contact_line:'test-line',pilot_lifetime_quote:9999})[name]}}
+   rpc(name,args){if(name==='confirm_test_checkout')recorded.push(args);return {data:({launch_self_test:self,pilot_client_ready:ready,coach_has_paid_access:false,pilot_contact_line:'test-line',pilot_lifetime_quote:9999})[name]}}
  };
  const fetch=async(url,opts)=>{calls.push({url,opts});return Response.json({id:'cs_test_example',livemode:false,url:'https://checkout.stripe.com/c/pay/example'})};
- vm.runInNewContext(stripTypeScriptTypes(source),{createClient:()=>db,fetch,URLSearchParams,Response,Deno:{env:{get:n=>n==='STRIPE_TEST_SECRET_KEY'?key:n==='STRIPE_TEST_WEBHOOK_SECRET'?'whsec_fixture':'sk_live_ignored'},serve:fn=>serve=fn}});
+ vm.runInNewContext(stripTypeScriptTypes(source),{liveBilling:()=>Response.json({live:true}),createClient:()=>db,fetch,URLSearchParams,Response,Deno:{env:{get:n=>n==='STRIPE_TEST_SECRET_KEY'?key:n==='STRIPE_TEST_WEBHOOK_SECRET'?'whsec_fixture':'sk_live_ignored'},serve:fn=>serve=fn}});
  return {recorded,calls,request:(action,extra={})=>serve(new Request('https://example.test',{method:'POST',body:JSON.stringify({ticket,action,plan:'year',expectedCents:3199,consent:true,...extra})}))};
 }
 test('only a completed, verified and consenting client can activate a sandbox plan',async()=>{
@@ -29,7 +29,7 @@ test('hosted checkout uses a test key and the intake owner, equally for all thre
 });
 test('live keys and legacy direct payment links cannot open checkout during the pilot',async()=>{
  const f=fixture({key:'sk_live_disabled'});
- for(const a of ['offer-checkout','connect','intake-checkout'])assert.equal((await f.request(a)).status,409);
+ for(const a of ['offer-checkout','intake-checkout'])assert.equal((await f.request(a)).status,409);
  assert.equal(f.calls.length,0);
 });
 
@@ -41,4 +41,12 @@ test('checkout and payment simulation enforce adult eligibility and photo permis
    }
  }
  assert.deepEqual(await (await fixture({photos:false}).request('intake-prices')).json(),{reviewPhotos:true});
+});
+
+test('real clients must confirm live checkout, cannot simulate, and can request all three offers',async()=>{
+ const f=fixture({self:false});
+ assert.equal((await f.request('intake-simulate')).status,409);
+ assert.equal((await f.request('intake-checkout')).status,409);
+ for(const plan of ['once','year','week'])assert.equal((await (await f.request('intake-checkout',{plan,liveConsent:true})).json()).live,true);
+ assert.equal(f.recorded.length,0);
 });
