@@ -401,7 +401,9 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
     if(result.error)return new Response(null,{status:503});
     baseline=result.data;
   }
-  const setupMessage=!media && (greeting || /^ready[.!]?$/i.test(caption) || completionText(caption) ||
+  const normalized=caption.toLowerCase().replace(/[’']/g,'').replace(/[.!?]+$/,'').trim();
+  const planRequest=!media && /^(?:(?:please |can you |could you )?(?:build|create|send|show|give|make) (?:me )?)?(?:(?:my|a|the|this weeks|this week|weekly|a weekly|my weekly) )?(?:workout|training|meal) (?:plan|routine|schedule)(?: for (?:me|this week))?$/.test(normalized);
+  const setupMessage=!media && (greeting || /^(?:im|i am) ready$/.test(normalized) || planRequest || completionText(caption) ||
     /^(?:my plan|meal plan|workout plan|plan ok|what[’']?s next)[.!? ]*$/i.test(caption));
   const contextPhoto=media && !caption && (baseline || !photoAllowed);
   if(isSubmission || wantsGuide || skipGuide || contextPhoto || baseline && setupMessage || !photoAllowed && setupMessage){
@@ -417,7 +419,7 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
       else if(!photoAllowed)reply='Photo guide: '+photoGuide+'\n\n'+await photoPermissionLink(db,profile.client_key);
       else if(isSubmission && media)reply=await checkPhoto(db,profile,media,tag?.view||'',loadPhoto);
       else if(contextPhoto)reply='If this is a progress photo, resend it with FRONT, BACK or SIDE in the caption. For food or equipment, add what you’d like me to check.';
-      else if(baseline && setupMessage)reply=(greeting && profile.first_name?'Hey '+profile.first_name+'! ':'')+baseline.prompt;
+      else if(baseline && setupMessage)reply=(planRequest?'Your personalized plan comes after your starting photos. ':'')+(greeting && profile.first_name?'Hey '+profile.first_name+'! ':'')+baseline.prompt;
       else reply='Attach one photo at a time with FRONT, BACK or SIDE in the caption. Illustrated guide: '+photoGuide;
     }catch{reply='I couldn’t finish saving that photo. Please resend it with its view in the caption.';}
     try{
@@ -567,7 +569,10 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
     const saved = await turns().update({state:'accepted',answer}).eq('handle',m.message_handle).select('handle').single();
     if (saved.error) console.error('Could not save delivered coaching turn', saved.error.code);
 
-  } catch {
+  } catch (error) {
+    const reason=error instanceof Error && /^(model HTTP [0-9]{3}|empty model reply)$/.test(error.message)
+      ? error.message : error instanceof Error ? error.name : 'request error';
+    console.warn('Coach reply failed',phase,reason);
     const failed = await turns().update({state:phase}).eq('handle',m.message_handle).select('handle').single();
     if (failed.error) console.error('Could not save failed coaching turn', failed.error.code);
     if(phase==='generation_failed'){
