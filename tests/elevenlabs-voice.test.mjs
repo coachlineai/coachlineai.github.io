@@ -1,16 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {spokenReply} from '../supabase/functions/_shared/reply-speech.ts';
+import {conciseSpeech,spokenReply,voiceLinks} from '../supabase/functions/_shared/reply-speech.ts';
 import {prepareVoiceNote,selectReplyVoice} from '../supabase/functions/coach-inbound/voice-note.ts';
 
-// Two complete 128 kbps MPEG-1 Layer III frames, without an ID3 tag.
-const frame=Buffer.alloc(417);
-frame.set([0xff,0xfb,0x90,0xc0]);
-const clip=Buffer.concat([frame,frame]);
-
-test('voice replies upload a standard MP3 and verify the served bytes before delivery',async t=>{
+// Four silent 20 ms frames encoded as Ogg Opus (plus encoder padding).
+const clip=Buffer.from('T2dnUwACAAAAAAAAAACE2uKDAAAAAHbdcRgBE09wdXNIZWFkAQE4AYC7AAAAAABPZ2dTAAAAAAAAAAAAAITa4oMBAAAAZ4Gv4QE9T3B1c1RhZ3MMAAAATGF2ZjYxLjcuMTAzAQAAAB0AAABlbmNvZGVyPUxhdmM2MS4xOS4xMDEgbGlib3B1c09nZ1MABDgQAAAAAAAAhNrigwIAAACDwBBGBQMDAwMD+P/++P/++P/++P/++P/+','base64');
+test('voice replies upload a native CAF and verify the served bytes before delivery',async t=>{
   globalThis.Deno={env:{get:()=> 'fixture'}};
   t.after(()=>{delete globalThis.Deno;});
+  let hosted;
   let consent=true, cancelAfterSpeech=false, corrupt=false, speech=0, uploads=0;
   const db={rpc:async(name,args)=>{
     if(name==='reserve_client_reply_voice'){
@@ -22,19 +20,30 @@ test('voice replies upload a standard MP3 and verify the served bytes before del
   }};
   t.mock.method(globalThis,'fetch',async(url,opts)=>{
     if(String(url).startsWith('https://api.elevenlabs.io/')){
-      assert.match(url,/authors-voice.*mp3_44100_128/);
+      assert.match(url,/authors-voice.*opus_48000_32/);
       assert.equal(JSON.parse(opts.body).text,'Great work!');
       speech++;
       if(cancelAfterSpeech)consent=false;
       return new Response(clip);
     }
-    if(String(url)==='https://storage.googleapis.com/upload-fixture/Coaching-reply.mp3')return new Response(corrupt?clip.subarray(1):clip);
+    if(String(url)==='https://storage.googleapis.com/upload-fixture/AudioMessage.caf')return new Response(corrupt?hosted.subarray(1):hosted);
     assert.equal(url,'https://api.sendblue.com/api/upload-file');
     const audio=opts.body.get('file');
-    assert.equal(audio.type,'audio/mpeg');
-    assert.deepEqual(Buffer.from(await audio.arrayBuffer()),clip);
+    assert.equal(audio.type,'audio/x-caf');
+    assert.equal(audio.name,'AudioMessage.caf');
+    hosted=Buffer.from(await audio.arrayBuffer());
+    assert.equal(hosted.toString('ascii',0,4),'caff');
+    const chunks=new Map();
+    for(let at=8;at<hosted.length;){
+      const size=Number(hosted.readBigUInt64BE(at+4));
+      chunks.set(hosted.toString('ascii',at,at+4),hosted.subarray(at+12,at+12+size));
+      at+=12+size;
+    }
+    assert.equal(chunks.get('chan').readUInt32BE(),0x00640001);
+    assert.equal(chunks.get('desc').readUInt32BE(20),960);
+    assert.equal(chunks.get('pakt').readBigUInt64BE(8),4800n);
     uploads++;
-    return Response.json({media_url:'https://storage.googleapis.com/upload-fixture/Coaching-reply.mp3'});
+    return Response.json({media_url:'https://storage.googleapis.com/upload-fixture/AudioMessage.caf'});
   });
   const run=async(text='Great work!',service='iMessage')=>{
     const voice=await selectReplyVoice(db,'client','trainer',service,'chat:inbound-id');
@@ -46,7 +55,7 @@ test('voice replies upload a standard MP3 and verify the served bytes before del
   assert.equal(await run(),null);
   assert.equal(speech,0);
   consent=true;
-  assert.equal(await run(),'https://storage.googleapis.com/upload-fixture/Coaching-reply.mp3');
+  assert.equal(await run(),'https://storage.googleapis.com/upload-fixture/AudioMessage.caf');
   corrupt=true;assert.equal(await run(),null);
   corrupt=false;cancelAfterSpeech=true;
   assert.equal(await run(),null);
@@ -57,4 +66,19 @@ test('spoken plans keep every exercise and keep private link destinations out of
   const result=spokenReply('Your workout\n• 3 sets of squats\n• 2 sets of rows. See https://example.invalid/#token=private');
   assert.equal(result.script,'Your workout 3 sets of squats 2 sets of rows. See');
   assert.equal(result.links,'https://example.invalid/#token=private');
+});
+
+test('only long spoken replies use Gemini, and a bad summary stays out of synthesis',async()=>{
+  const url='https://example.org/plan#private';
+  const answer=Array(80).fill('Walk').join(' ')+' [Plan]('+url+').';
+  const speech=spokenReply(answer,Infinity);
+  const generate=async parts=>{
+    assert.doesNotMatch(parts[0].text,/private|https/);
+    return {script:'Start with a walk today.'};
+  };
+  assert.equal(await conciseSpeech(speech.script,generate),'Start with a walk today.');
+  assert.equal(await conciseSpeech('Take a walk.',()=>assert.fail()),'Take a walk.');
+  assert.equal(voiceLinks(speech.links,url),url);
+  await assert.rejects(conciseSpeech(speech.script,async()=>({script:'Listen here '+url})));
+  await assert.rejects(conciseSpeech(speech.script,async()=>({script:speech.script})));
 });

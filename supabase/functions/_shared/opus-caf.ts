@@ -1,6 +1,5 @@
 // The voice API returns Ogg Opus. CAF stores the same packets and a packet-size table.
-// Limiting the accepted stream to single-chain, fixed-duration mono/stereo Opus
-// lets unsupported inputs take the normal text fallback.
+// ElevenLabs returns a single mono/stereo stream of fixed-duration Opus packets.
 const ascii=(b:Uint8Array,p:number,n:number)=>String.fromCharCode(...b.subarray(p,p+n));
 function join(parts:Uint8Array[]){
   const result=new Uint8Array(parts.reduce((total,p)=>total+p.length,0));
@@ -57,7 +56,11 @@ export function opusCaf(input:Uint8Array){
   const desc=new Uint8Array(32),d=new DataView(desc.buffer);
   d.setFloat64(0,48000);desc.set(new TextEncoder().encode('opus'),8);d.setUint32(20,frames);d.setUint32(24,head[9]);
   const table=new Uint8Array(24),t=new DataView(table.buffer);
-  t.setBigUint64(0,BigInt(packets.length));t.setBigUint64(8,BigInt(granule-skip));t.setUint32(16,skip);t.setUint32(20,total-granule);
-  return join([Uint8Array.of(99,97,102,102,0,1,0,0),chunk('desc',desc),
+  t.setBigUint64(0,BigInt(packets.length));t.setBigUint64(8,BigInt(total));
+  // Match FFmpeg's CAF muxer: packet timing covers whole decoded packets.
+  // Ogg's end granule and encoder pre-skip are specific to its container.
+  const channels=new Uint8Array(12);
+  new DataView(channels.buffer).setUint32(0,head[9]===1?0x00640001:0x00650002);
+  return join([Uint8Array.of(99,97,102,102,0,1,0,0),chunk('desc',desc),chunk('chan',channels),
     chunk('data',join([new Uint8Array(4),...packets])),chunk('pakt',join([table,Uint8Array.from(packets.flatMap(p=>variableInt(p.length)))]))]);
 }
