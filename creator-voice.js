@@ -66,8 +66,8 @@ export function setupCreatorVoice(getSample){
     modeSelect.disabled=savingMode || busy || !state.replyMode;
     if(!savingMode && state.replyMode)modeSelect.value=state.replyMode;
     if(state.replyMode){
-      const pattern=state.replyMode==='voice_only'?'Every eligible coaching reply is a voice note.':'Each client gets a voice note first, then a text, alternating on eligible coaching replies.';
-      modeHelp.textContent=pattern+(state.enabled?' Clients opt in on iMessage with VOICE ON, then VOICE YES. Other clients get text.':' Coaching replies use text until you save and enable a voice.');
+      const pattern=state.replyMode==='voice_only'?'Your coaching replies on iMessage use your AI voice.':'On iMessage, each client gets a voice note first. Later coaching replies alternate between text and voice.';
+      modeHelp.textContent=state.enabled?pattern:'Clients receive text until you save and enable your voice.';
     }
     consent.parentElement.hidden=!!state.exists;
     hint.hidden=!!state.exists || busy;

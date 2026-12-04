@@ -1,5 +1,5 @@
 import {personalities,toneList,restorePublishedStyle} from './coach-style.js';
-import {setupCreatorVoice} from './creator-voice.js?v=reply-format';
+import {setupCreatorVoice} from './creator-voice.js?v=creator-format-default';
 import {db} from './supabase-client.js';
 import {captureVoice,prepareVoiceFile,isAudioFile,maxRecordingSeconds} from './voice-sample.js';
 import {voiceWave,startAudioEngine} from './voice-wave.js?v=phone-recording';

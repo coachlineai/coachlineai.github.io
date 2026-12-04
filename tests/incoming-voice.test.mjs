@@ -107,12 +107,13 @@ test('unpaid, paused, underage, unconsented and duplicate messages never reach t
   }
 });
 
-test('inaudible audio requests a retry and spoken opt-ins require a typed confirmation',async()=>{
+test('inaudible audio requests a retry and old voice keywords explain the automatic format',async()=>{
   const quiet=await incoming({words:''});
   assert.match(quiet.sent[0].content,/couldn’t make out/);
   assert.equal(quiet.history.length,0);
   assert.equal(quiet.updates.at(-1).state,'generation_failed');
   const command=await incoming({words:'Voice yes.'});
-  assert.match(command.sent[0].content,/type VOICE YES/);
+  assert.match(command.sent[0].content,/applies automatically/);
+  assert.doesNotMatch(command.sent[0].content,/type VOICE/);
   assert.equal(command.captures.length,0);
 });

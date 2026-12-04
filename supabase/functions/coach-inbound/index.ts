@@ -590,8 +590,9 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
       await read(turns().update({question}).eq('handle',m.message_handle).eq('creator_id',pilot.creator_id).select('handle').single());
       // Consent and messaging preferences require the client to type the command themselves.
       const command=transcript.replace(/[.!?]+$/,'').trim().toUpperCase();
-      const typedOnly=/^(?:COACH (?:ON|OFF)|VOICE (?:ON|YES|OFF)|PHOTOS OFF|STOP|STOPALL|UNSUBSCRIBE|CANCEL|END|QUIT|START|HELP)$/.test(command);
-      const captured=typedOnly?'To use that command, type '+command+' in this conversation.':
+      const typedOnly=/^(?:COACH (?:ON|OFF)|VOICE OFF|PHOTOS OFF|STOP|STOPALL|UNSUBSCRIBE|CANCEL|END|QUIT|START|HELP)$/.test(command);
+      const captured=/^VOICE (?:ON|YES)$/.test(command)?'Your coach’s reply format applies automatically. Send your coaching question here.':
+        typedOnly?'To use that command, type '+command+' in this conversation.':
         await captureCycle(db,client.data,question,'',m.message_handle,loadPhoto);
       if(captured){
         await finishWaitNotice();
