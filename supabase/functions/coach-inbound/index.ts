@@ -387,25 +387,32 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
   }
   const profile=client.data;
   const chooseVoice=()=>selectReplyVoice(db,profile.client_key,pilot.creator_id,m.service,'chat:'+m.message_handle);
-  async function sendCoachingReply(answer:string,voice:string|null,demo='',photo=''){
+  async function sendCoachingReply(answer:string,voice:string|null|undefined,demo='',photo=''){
+    if(voice===null){
+      await sendCoachMessages(sender,pilot.phone_line,await withDashboard(answer),demo,photo);
+      return true;
+    }
     const {script,links}=spokenReply(answer);
     const note=voice && script && await prepareVoiceNote(db,profile.client_key,pilot.creator_id,voice,script);
     if(note){
       try{
         await sendCoachMessages(sender,pilot.phone_line,links,'',note);
+        if(photo || demo){
+          try{await sendCoachMessages(sender,pilot.phone_line,demo,'',photo);}
+          catch{console.warn('Coaching attachment delivery unconfirmed');}
+        }
+        return true;
       }catch(err){
-        // A timeout may already have delivered audio. Only fall back after a definite refusal.
+        // Once delivery is uncertain, a second send could duplicate the first.
         if(!(err instanceof Error) || err.message!=='send declined')throw err;
-        await sendCoachMessages(sender,pilot.phone_line,await withDashboard(answer),demo,photo);
-        return;
       }
-      if(photo || demo){
-        try{await sendCoachMessages(sender,pilot.phone_line,demo,'',photo);}
-        catch{console.warn('Coaching attachment delivery unconfirmed');}
-      }
-      return;
     }
-    await sendCoachMessages(sender,pilot.phone_line,await withDashboard(answer),demo,photo);
+    // Queue the same answer and retain its original mixed-mode reservation on retries.
+    await read(db.from('coaching_jobs').upsert({client_id:profile.client_key,job_key:'voice:'+m.message_handle,kind:'reply',
+      input:{voiceTurn:m.message_handle,requireAudio:!!voice,message:answer,demo,photo}},
+      {onConflict:'client_id,job_key',ignoreDuplicates:true}));
+    await read(db.from('coach_phone_turns').update({state:'voice_queued',answer}).eq('handle',m.message_handle).eq('state','processing'));
+    return false;
   }
   const adult=(modelProfile(profile).age ?? 0)>=18;
   if(!adult){
@@ -538,11 +545,11 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
       }
       phase='delivery_unconfirmed';
       if(dashboardCommand)await sendCoachMessages(sender,pilot.phone_line,body,'');
-      else await sendCoachingReply(body,await chooseVoice());
+      else if(!await sendCoachingReply(body,await chooseVoice()))return done();
       await db.from('coach_phone_turns').update({state:'accepted',answer:transcript}).eq('handle',m.message_handle);
     }catch{
+      if(phase==='generation_failed' && !await sendCoachingReply('I couldn’t finish that request. Please try again in a moment.',await chooseVoice()))return done();
       await db.from('coach_phone_turns').update({state:phase}).eq('handle',m.message_handle);
-      if(phase==='generation_failed')await sendCoachMessages(sender,pilot.phone_line,'I couldn’t finish that request. Please try again in a moment.','');
     }
     return done();
   }
@@ -561,7 +568,7 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
   if (claim!=='claimed') return done();
   await beginPaidTyping();
   let replyVoice=voiceUrl?null:await chooseVoice();
-  const finishWaitNotice=voiceUrl || replyVoice ? async()=>{} : slowReplyNotice(()=>deliverCoachMessages(sender,pilot.phone_line,'Got your message. I’m working on your reply.',''));
+  const finishWaitNotice=voiceUrl || replyVoice!==null ? async()=>{} : slowReplyNotice(()=>deliverCoachMessages(sender,pilot.phone_line,'Got your message. I’m working on your reply.',''));
   const turns=()=>db.from('coach_phone_turns');
   let phase='generation_failed';
   try {
@@ -581,7 +588,7 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
       if(!transcript){
         await finishWaitNotice();
         phase='delivery_unconfirmed';
-        await sendCoachMessages(sender,pilot.phone_line,retry,'');
+        if(!await sendCoachingReply(retry,await chooseVoice()))return done();
         await read(turns().update({state:'generation_failed',answer:retry}).eq('handle',m.message_handle));
         return done();
       }
@@ -597,7 +604,7 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
       if(captured){
         await finishWaitNotice();
         phase='delivery_unconfirmed';
-        if(typeof captured==='string')await sendCoachingReply(captured,await chooseVoice());
+        if(typeof captured==='string' && !await sendCoachingReply(captured,await chooseVoice()))return done();
         await read(turns().update({state:'accepted',answer:typeof captured==='string'?captured:'Coaching follow-up queued.'}).eq('handle',m.message_handle));
         return done();
       }
@@ -647,7 +654,7 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
     }
     await finishWaitNotice();
     phase='delivery_unconfirmed';
-    await sendCoachingReply(answer,replyVoice,demo,photo);
+    if(!await sendCoachingReply(answer,replyVoice,demo,photo))return done();
     const saved = await turns().update({state:'accepted',answer}).eq('handle',m.message_handle).select('handle').single();
     if (saved.error) console.error('Could not save delivered coaching turn', saved.error.code);
 
@@ -655,12 +662,12 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
     const reason=error instanceof Error && /^(model HTTP [0-9]{3}|empty model reply)$/.test(error.message)
       ? error.message : error instanceof Error ? error.name : 'request error';
     console.warn('Coach reply failed',phase,reason);
-    const failed = await turns().update({state:phase}).eq('handle',m.message_handle).select('handle').single();
-    if (failed.error) console.error('Could not save failed coaching turn', failed.error.code);
     if(phase==='generation_failed'){
       await finishWaitNotice();
-      await sendCoachMessages(sender,pilot.phone_line,'I couldn’t finish that reply. Send your question again in a moment.','');
+      if(!await sendCoachingReply('I couldn’t finish that reply. Send your question again in a moment.',await chooseVoice()))return done();
     }
+    const failed = await turns().update({state:phase}).eq('handle',m.message_handle).select('handle').single();
+    if (failed.error) console.error('Could not save failed coaching turn', failed.error.code);
   }finally{await finishWaitNotice();}
   return done();
 }

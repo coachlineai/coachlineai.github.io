@@ -8,7 +8,7 @@ import {spokenReply} from '../supabase/functions/_shared/reply-speech.ts';
 const source = ['../_shared/personality.ts','cycle.ts','trainer.ts','index.ts'].map(name =>
   readFileSync(new URL('../supabase/functions/coaching-worker/'+name,import.meta.url),'utf8')
     .replace(/^import .*;$/gm,'').replaceAll('export ','')).join('\n');
-async function check(slot,{logs=[],override=null,followup=false,date='2026-11-30',reminders=true,voiceSlot=false,mediaPayloads=[]}={}) {
+async function check(slot,{logs=[],override=null,followup=false,date='2026-11-30',reminders=true,voiceSlot=false,brokenAudio=false,mediaPayloads=[]}={}) {
   const sent=[], updates=[];
   const client={client_key:'client',creator_id:'trainer',phone:'fixture',completed_at:'2026-11-01',
     voice_imessage:voiceSlot,coaching_processing_consent_at:'yes',photo_consent_at:'yes',photo_saved_at:'yes',routine_reminders:reminders,birth_date:'1990-01-01'};
@@ -21,7 +21,7 @@ async function check(slot,{logs=[],override=null,followup=false,date='2026-11-30
   const context=vm.createContext({spokenReply,selectReplyVoice:async(_db,client,owner,service,key)=>{
     assert.deepEqual([client,owner,service,key],['client','trainer','imessage','job:1:0']);return 'creator-voice';
   },prepareVoiceNote:async(_db,client,owner,voice,words)=>{
-    assert.equal(voice,'creator-voice');assert.match(words,/Rows/);return 'https://example.invalid/note.caf';
+    assert.equal(voice,'creator-voice');assert.match(words,/Rows/);return brokenAudio?null:'https://example.invalid/note.mp3';
   },Buffer,URL,Response,AbortSignal,console,createClient:()=>db,
     Deno:{env:{get:()=>undefined},serve(){}},fetch:async(url,opt)=>{mediaPayloads.push(JSON.parse(opt.body));sent.push(JSON.parse(opt.body).content);return Response.json({message_handle:'fixture'});}});
   vm.runInContext(stripTypeScriptTypes(source),context);
@@ -30,7 +30,7 @@ async function check(slot,{logs=[],override=null,followup=false,date='2026-11-30
     currentPlans=async()=>({meal:'Monday: Breakfast: eggs | Lunch: wrap | Snack: nuts | Dinner: beans',workout:'Monday: Rows, 3 sets'});`,context);
   await context.process({id:1,job_key:'routine',kind:'reply',cursor_index:0,attempts:0,client_id:'client',
     input:{routine:slot,day:date,followup,expires:new Date(Date.now()+60000).toISOString()}});
-  assert.equal(updates.at(-1).state,'done');
+  assert.equal(updates.at(-1).state,brokenAudio?'queued':'done');
   return sent;
 }
 
@@ -53,5 +53,9 @@ test('an eligible scheduled coaching note is delivered as audio without a duplic
   const mediaPayloads=[];
   const sent=await check('Training plan',{voiceSlot:true,mediaPayloads});
   assert.deepEqual(sent,['']);
-  assert.equal(mediaPayloads[0].media_url,'https://example.invalid/note.caf');
+  assert.equal(mediaPayloads[0].media_url,'https://example.invalid/note.mp3');
+});
+
+test('a scheduled voice reply is retried as audio when its recording is unavailable',async()=>{
+  assert.deepEqual(await check('Training plan',{voiceSlot:true,brokenAudio:true}),[]);
 });

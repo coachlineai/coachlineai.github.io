@@ -3,12 +3,15 @@ import test from 'node:test';
 import {spokenReply} from '../supabase/functions/_shared/reply-speech.ts';
 import {prepareVoiceNote,selectReplyVoice} from '../supabase/functions/coach-inbound/voice-note.ts';
 
-// Four silent 20 ms frames encoded as Ogg Opus (plus encoder padding).
-const silence=Buffer.from('T2dnUwACAAAAAAAAAACE2uKDAAAAAHbdcRgBE09wdXNIZWFkAQE4AYC7AAAAAABPZ2dTAAAAAAAAAAAAAITa4oMBAAAAZ4Gv4QE9T3B1c1RhZ3MMAAAATGF2ZjYxLjcuMTAzAQAAAB0AAABlbmNvZGVyPUxhdmM2MS4xOS4xMDEgbGlib3B1c09nZ1MABDgQAAAAAAAAhNrigwIAAACDwBBGBQMDAwMD+P/++P/++P/++P/++P/+','base64');
-test('only eligible short replies use the opted-in voice and upload a CAF to Sendblue',async t=>{
+// Two complete 128 kbps MPEG-1 Layer III frames, without an ID3 tag.
+const frame=Buffer.alloc(417);
+frame.set([0xff,0xfb,0x90,0xc0]);
+const clip=Buffer.concat([frame,frame]);
+
+test('voice replies upload a standard MP3 and verify the served bytes before delivery',async t=>{
   globalThis.Deno={env:{get:()=> 'fixture'}};
   t.after(()=>{delete globalThis.Deno;});
-  let consent=true, cancelAfterSpeech=false, speech=0, uploads=0;
+  let consent=true, cancelAfterSpeech=false, corrupt=false, speech=0, uploads=0;
   const db={rpc:async(name,args)=>{
     if(name==='reserve_client_reply_voice'){
       assert.equal(args.event_key,'chat:inbound-id');return {data:consent?'authors-voice':null};
@@ -18,18 +21,20 @@ test('only eligible short replies use the opted-in voice and upload a CAF to Sen
     return {data:consent?'authors-voice':null};
   }};
   t.mock.method(globalThis,'fetch',async(url,opts)=>{
-    if(url.startsWith('https://api.elevenlabs.io/')){
-      assert.match(url,/authors-voice.*opus_48000_32/);
+    if(String(url).startsWith('https://api.elevenlabs.io/')){
+      assert.match(url,/authors-voice.*mp3_44100_128/);
       assert.equal(JSON.parse(opts.body).text,'Great work!');
       speech++;
       if(cancelAfterSpeech)consent=false;
-      return new Response(silence);
+      return new Response(clip);
     }
+    if(String(url)==='https://storage.googleapis.com/upload-fixture/Coaching-reply.mp3')return new Response(corrupt?clip.subarray(1):clip);
     assert.equal(url,'https://api.sendblue.com/api/upload-file');
     const audio=opts.body.get('file');
-    assert.equal(await audio.slice(0,4).text(),'caff');
+    assert.equal(audio.type,'audio/mpeg');
+    assert.deepEqual(Buffer.from(await audio.arrayBuffer()),clip);
     uploads++;
-    return Response.json({media_url:'https://cdn.example/AudioMessage.caf'});
+    return Response.json({media_url:'https://storage.googleapis.com/upload-fixture/Coaching-reply.mp3'});
   });
   const run=async(text='Great work!',service='iMessage')=>{
     const voice=await selectReplyVoice(db,'client','trainer',service,'chat:inbound-id');
@@ -41,10 +46,11 @@ test('only eligible short replies use the opted-in voice and upload a CAF to Sen
   assert.equal(await run(),null);
   assert.equal(speech,0);
   consent=true;
-  assert.equal(await run(),'https://cdn.example/AudioMessage.caf');
-  cancelAfterSpeech=true;
+  assert.equal(await run(),'https://storage.googleapis.com/upload-fixture/Coaching-reply.mp3');
+  corrupt=true;assert.equal(await run(),null);
+  corrupt=false;cancelAfterSpeech=true;
   assert.equal(await run(),null);
-  assert.equal(uploads,1);
+  assert.equal(uploads,2);
 });
 
 test('spoken plans keep every exercise and keep private link destinations out of synthesis',()=>{

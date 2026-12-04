@@ -125,7 +125,7 @@ async function process(j:any){
       await update({state:'done',lease:null});
       return;
     }
-    if(!c.photo_consent_at && j.job_key!=='starter' && j.job_key!=='dashboard-baseline-invite'){
+    if(!c.photo_consent_at && !j.input?.voiceTurn && j.job_key!=='starter' && j.job_key!=='dashboard-baseline-invite'){
       if(j.job_key==='after-baseline'){await update({state:'queued',lease:null,next_at:new Date(Date.now()+3600000)});return;}
       await update({state:'done',lease:null});
       return;
@@ -211,8 +211,17 @@ async function process(j:any){
       if(batch[i].kind==='meal')content='🍽️ Meal plan\n\n'+content;
       if(batch[i].kind==='workout')content='💪 Workout plan\n\n'+content;
       const speech=c.voice_imessage && !introduction && !invitation && batch[i].kind!=='dashboard' ? spokenReply(content) : null;
-      const voice=speech?.script && await selectReplyVoice(db,c.client_key,c.creator_id,'imessage','job:'+j.id+':'+i);
+      const voiceTurn=j.input?.voiceTurn;
+      const eventKey=voiceTurn?'chat:'+voiceTurn:'job:'+j.id+':'+i;
+      const voice=speech?await selectReplyVoice(db,c.client_key,c.creator_id,'imessage',eventKey):null;
+      if(voice===undefined)throw Error('Retry voice routing');
+      // If the recipient or creator has since turned voice off, retire an audio-only retry.
+      if(voiceTurn && j.input.requireAudio && !voice){
+        await read(db.from('coach_phone_turns').update({state:'voice_cancelled'}).eq('handle',voiceTurn).in('state',['processing','voice_queued']));
+        await update({state:'done',lease:null});return;
+      }
       const note=voice && speech && await prepareVoiceNote(db,c.client_key,c.creator_id,voice,speech.script);
+      if(voice && !note)throw Error('Retry audio preparation');
       async function textContent(){
         if(batch[i].withDashboard)return content+'\n\nView your dashboard: '+await progressLink(db,c.client_key,'today');
         if(batch[i].kind==='dashboard')return content+': '+await progressLink(db,c.client_key,'today');
@@ -221,22 +230,32 @@ async function process(j:any){
       const send=(fields:{content:string,media_url?:string})=>fetch('https://api.sendblue.co/api/send-message',{method:'POST',
         headers:{'Content-Type':'application/json','sb-api-key-id':Deno.env.get('SENDBLUE_API_KEY_ID')!,'sb-api-secret-key':Deno.env.get('SENDBLUE_API_SECRET_KEY')!},
         signal:AbortSignal.timeout(10000),body:JSON.stringify({number:c.phone,from_number:coach.phone_line,...fields})});
-      const fields=note && speech?{content:speech.links,media_url:note}:{content:await textContent()};
+      const links=[speech?.links,voiceTurn && j.input.demo,voiceTurn && j.input.photo].filter(Boolean).join('\n');
+      const fields=note?{content:links,media_url:note}:{content:await textContent()};
       if(note && !await canSend(c,dedicated)){await update({state:'queued',lease:null,next_at:new Date(Date.now()+3600000)});return;}
       await update({state:'sending'});
       sending=true;
-      let response=await send(fields);
-      if(note && response.status>=400 && response.status<500 && response.status!==408 && response.status!==429)
-        response=await send({content:await textContent()});
+      const response=await send(fields);
+      if(note && response.status>=400 && response.status<500 && response.status!==408){
+        sending=false;throw Error('Audio send declined');
+      }
       if(response.status===429){sending=false;throw Error('Rate limit');}
       if(!response.ok || !(await response.json()).message_handle)throw Error('Unconfirmed delivery');
       await read(db.rpc('coaching_delivery_step',{job:j.id,token:j.lease,idx:i,ty:batch[i].kind,msg:batch[i].body}));
       sending=false;
     }
+    if(j.input?.voiceTurn){
+      await read(db.from('coach_phone_turns').update({state:'accepted',answer:j.input.message})
+        .eq('handle',j.input.voiceTurn).in('state',['processing','voice_queued']));
+    }
     await update({state:'done',lease:null});
   }catch{
     const review=sending||j.attempts>=6;
     await update({state:review?'review':'queued',lease:null,next_at:new Date(Date.now()+Math.min(60,2**j.attempts)*60000)});
+    if(review && j.input?.voiceTurn){
+      await read(db.from('coach_phone_turns').update({state:sending?'delivery_unconfirmed':'voice_failed'})
+        .eq('handle',j.input.voiceTurn).in('state',['processing','voice_queued']));
+    }
     if(review)await activity(db,j.client_id,'review:'+j.id,'attention',sending?'Delivery unconfirmed. Check the messaging conversation before resending.':'This coaching update needs trainer review.');
   }
 }
