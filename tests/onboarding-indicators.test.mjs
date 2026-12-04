@@ -161,3 +161,10 @@ test('uncaptioned photos can reach meal and equipment analysis before baseline c
   assert.ok(result.calls.includes('general photo chat'));
   assert.ok(!result.calls.includes('saved front'));
 });
+
+test('named My Page openers start onboarding and share its duplicate greeting guard',async()=>{
+  for(const content of ['Whassup Mathias','Whassup Zoë','Whassup Zoë (@zoe-fitness)']) {
+    await greeting({content,check:body=>assert.match(body,/personal setup link[\s\S]+onboarding\/#example/)});
+    assert.deepEqual((await greeting({content,duplicateGreeting:true})).calls,[]);
+  }
+});

@@ -32,9 +32,9 @@ let polls=0;
 async function check(ref) {
   const {data:line} = await publicDb.rpc('client_registration_line',{browser_ref:ref});
   if (/^\+[1-9]\d{7,14}$/.test(line)) {
-    const {data:greeting} = privateTest ? {data:'ready @'+slug} : await publicDb.rpc('client_registration_greeting',{browser_ref:ref});
+    const {data:greeting} = await (privateTest ? db : publicDb).rpc('client_registration_greeting',{browser_ref:ref});
     if (greeting) {
-      id('status').textContent = 'Send the suggested greeting from the number you entered. Your coach will reply with your personal onboarding link.';
+      id('status').textContent = 'Send “' + greeting + '” from the number you entered. Your coach will reply with your personal onboarding link.';
       const message = id('message');
       message.href = 'sms:' + line + '?body=' + encodeURIComponent(greeting);
       message.textContent = 'Open Messages';
