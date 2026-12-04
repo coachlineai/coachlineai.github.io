@@ -26,8 +26,8 @@ export async function updateCoachingCounts(){
   const launch=await db.rpc('creator_launch_counts');
   if(!launch.error && launch.data){
     document.querySelector('#waiting').textContent=launch.data.waiting;
-    document.querySelector('.invite progress').value=launch.data.signups;
-    document.querySelector('#pilot-joined').textContent=launch.data.signups+' of 8 spots reserved';
+    const signups=launch.data.signups;
+    document.querySelector('#pilot-joined').textContent=signups+(signups===1?' registration':' registrations');
   }
   if(pilot.error || !pilot.data) return;
   document.querySelector('#creator-pilot-total').textContent=pilot.data.mine;

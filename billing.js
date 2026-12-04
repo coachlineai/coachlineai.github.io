@@ -57,7 +57,7 @@ export async function initBilling(user, updateIncome) {
       if (!data.url) throw Error('Checkout is unavailable. Please retry.');
       const link=byId('checkout-link');
       link.hidden=false;link.value=data.url;link.select();
-      feedback.textContent='Share this link to register for coaching or join your waitlist.';
+      feedback.textContent='Share this link to register for coaching.';
     } catch(err) {feedback.textContent=err.message;}
     finally {await refresh();}
   };
