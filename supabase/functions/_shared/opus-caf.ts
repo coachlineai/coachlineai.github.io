@@ -19,7 +19,7 @@ function variableInt(n:number){
   while((n=Math.floor(n/128))>0)bytes.unshift(128|(n&127));
   return bytes;
 }
-function packetFrames(packet:Uint8Array){
+export function packetFrames(packet:Uint8Array){
   const config=packet[0]>>3,code=packet[0]&3;
   const frame=config>=16?[120,240,480,960][config%4]:config>=12?[480,960][config%2]:[480,960,1920,2880][config%4];
   const count=code===0?1:code===3?(packet[1]&63):2;
