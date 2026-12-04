@@ -68,6 +68,32 @@ async function prepareAgent(owner: string, name: string, enrollment: string, voi
   }
 }
 
+async function phoneRouteStatus(owner: string, agent: string | null) {
+  const line = checked(await db.from('coach_preview_sessions').select('phone_line').eq('creator_id',owner).maybeSingle())?.phone_line;
+  if (!line || !/^\+[1-9]\d{7,14}$/.test(line) || !agent) return json({error:'Save a dedicated line and prepare the agent first.'},409);
+  const id = Deno.env.get('SENDBLUE_API_KEY_ID');
+  const secret = Deno.env.get('SENDBLUE_API_SECRET_KEY');
+  if (!id || !secret) return json({error:'Sendblue credentials unavailable.'},503);
+  const [inventory, forwarding] = await Promise.all([
+    elevenLabs('convai/phone-numbers'),
+    fetch('https://api.sendblue.co/api/lines/'+encodeURIComponent(line)+'/call-forwarding',{
+      headers:{'sb-api-key-id':id,'sb-api-secret-key':secret},redirect:'error',signal:AbortSignal.timeout(12000)
+    })
+  ]);
+  const numbers = inventory.ok ? await inventory.json() : null;
+  const route = forwarding.ok ? await forwarding.json() : null;
+  const hasRoute = route?.sendblue_number === line && 'forwarding_number' in route;
+  const assigned = Array.isArray(numbers) ? numbers.filter(n => n.assigned_agent?.agent_id === agent) : null;
+  return json({
+    elevenLabsStatus:inventory.status, sendblueStatus:forwarding.status,
+    workspaceNumbers:Array.isArray(numbers) ? numbers.length : null, agentNumbers:assigned?.length ?? null,
+    hasLineForwarding:hasRoute ? !!route.forwarding_number : null,
+    routesToSavedAgent:hasRoute && assigned ? assigned.some(n => n.phone_number === route.forwarding_number) : null,
+    hasMemberTransportCredential:!!Deno.env.get('COACHLINE_CALL_TRANSPORT_SECRET'),
+    hasTelnyxCredential:!!Deno.env.get('TELNYX_API_KEY')
+  });
+}
+
 Deno.serve(async req => {
   if (req.method === 'OPTIONS') return new Response(null,{headers});
   if (req.method !== 'POST') return json({},405);
@@ -75,7 +101,8 @@ Deno.serve(async req => {
     const body=await req.json().catch(() => ({}));
     let owner: string;
     const provisioning = body.action === 'provision';
-    if (provisioning) {
+    const routeCheck = body.action === 'inspectPhoneRoute';
+    if (provisioning || routeCheck) {
       // A single-use database dispatch can prepare the approved agent but never obtain a call URL.
       if (!/^[0-9a-f-]{36}$/.test(body.ticket || '')) return json({},403);
       const dispatch=checked(await settings().update({setup_ticket:null,ticket_until:null})
@@ -91,6 +118,7 @@ Deno.serve(async req => {
       owner=data.user.id;
     }
     const row=checked(await settings().select('display_name,enabled,agent_id').eq('creator_id',owner).maybeSingle());
+    if (routeCheck && row?.enabled) return await phoneRouteStatus(owner,row.agent_id);
     if (body.action==='status' || (body.action==='setEnabled' && !row)) {
       const saved=checked(await db.from('creator_elevenlabs_voices').select('voice_id').eq('creator_id',owner).maybeSingle());
       if (body.action==='status') return json({available:!!saved?.voice_id,enabled:row?.enabled===true,prepared:!!row?.agent_id});
