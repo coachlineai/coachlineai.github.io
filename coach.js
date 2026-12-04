@@ -1,4 +1,4 @@
-import {setupCreatorVoice} from './creator-voice.js';
+import {setupCreatorVoice} from './creator-voice.js?v=eleven-voice';
 import {db} from './supabase-client.js';
 import {voiceWave,startAudioEngine} from './voice-wave.js';
 const choices = {
@@ -178,9 +178,9 @@ export async function initCoach(owner) {
       if(engine)stopMeter=wave.monitor(stream,engine);
       recorder.start();
       record.textContent = 'Stop recording';
-      voiceStatus.textContent = 'Recording up to 30 seconds…';
+      voiceStatus.textContent = 'Recording up to 2 minutes…';
       record.disabled = false;
-      const timer = setTimeout(() => {if (recorder.state === 'recording') recorder.stop();},30000);
+      const timer = setTimeout(() => {if (recorder.state === 'recording') recorder.stop();},120000);
       recorder.onstop = () => {
         clearTimeout(timer); stopMeter?.(); engine?.close().catch(()=>{}); stream.getTracks().forEach(t => t.stop());
         consent.disabled = false; record.textContent = 'Record sample';

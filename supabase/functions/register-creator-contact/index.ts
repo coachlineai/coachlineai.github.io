@@ -1,4 +1,5 @@
-// The database issues a short-lived random ticket only for a confirmed creator signup.
+import {connectSendblueLine} from '../_shared/connect-sendblue.ts';
+// The database issues a short-lived random ticket only for an eligible registration.
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 const phonePattern = /^\+[1-9]\d{7,14}$/;
 const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
@@ -17,6 +18,12 @@ Deno.serve(async request => {
   const payload = await request.json().catch(() => null);
   if (typeof payload?.ticket !== 'string' || !uuid.test(payload.ticket)) return new Response(null,{status:403});
   const work_ticket = payload.ticket;
+  const [dedicated] = await rpc('creator_dedicated_connection',{work_ticket});
+  if (dedicated) {
+    const issue = await connectSendblueLine(Deno.env.get('SUPABASE_URL')!,dedicated.phone_line,dedicated.webhook_secret);
+    await rpc('finish_dedicated_connection',{work_ticket,issue});
+    return new Response(null,{status:issue ? 503 : 204});
+  }
   const [job] = await rpc('creator_contact_for_worker',{work_ticket});
   if (!job) return new Response(null,{status:403});
   let error_code = null, new_status = null, line = null;

@@ -97,12 +97,13 @@ async function messages(j:any,c:any,style:any){
   if(j.kind==='starter'||j.kind==='revise')return await makePlans(j,c,style);
   throw Error('Unknown job');
 }
-async function canSend(c:any){
+async function canSend(c:any, dedicated:boolean){
   const row=await read(db.from('coach_client_intake').select('coaching_paused,coaching_processing_consent_at,completed_at').eq('client_key',c.client_key).single());
   if(!row.completed_at||!row.coaching_processing_consent_at||row.coaching_paused)return false;
   const paid=await read(db.rpc('coach_has_paid_access',{owner_id:c.creator_id,sender:c.phone}));
   if(!paid)return false;
   if(await read(db.rpc('pilot_client_ready',{owner_id:c.creator_id,sender:c.phone})))return true;
+  if(dedicated)return false;
   if(c.phone===Deno.env.get('SENDBLUE_TEST_NUMBER'))return true;
   return !!await read(db.from('creator_stripe_accounts').select('creator_id').eq('creator_id',c.creator_id).eq('live',true).maybeSingle());
 }
@@ -127,6 +128,7 @@ async function process(j:any){
       return;
     }
     const coach=await read(db.from('coach_preview_sessions').select('phone_line,published_style').eq('creator_id',c.creator_id).single());
+    const dedicated=Boolean(coach.phone_line);
     coach.phone_line=(await read(db.rpc('pilot_contact_line',{owner_id:c.creator_id,sender:c.phone}))) || coach.phone_line;
     if(!coach.phone_line)throw Error('No messaging line');
     const needsPhoto=(modelProfile(c).age ?? 0)>=18 && !c.photo_saved_at;
@@ -164,7 +166,7 @@ async function process(j:any){
           '. Send a food photo captioned LOG MEAL '+slot.toUpperCase()+' so I can estimate and log your macros.';
       }
     }
-    if(!await canSend(c)){await update({state:'queued',lease:null,next_at:new Date(Date.now()+3600000)});return;}
+    if(!await canSend(c,dedicated)){await update({state:'queued',lease:null,next_at:new Date(Date.now()+3600000)});return;}
     if(j.kind==='starter' && !j.messages){
       try{
         const indicator=await fetch('https://api.sendblue.com/api/send-typing-indicator',{
@@ -192,7 +194,7 @@ async function process(j:any){
     }
     if(!j.messages || introduction || invitation)await update({messages:batch});
     for(let i=j.cursor_index;i<batch.length;i++){
-      if(!await canSend(c)){await update({state:'queued',lease:null,next_at:new Date(Date.now()+3600000)});return;}
+      if(!await canSend(c,dedicated)){await update({state:'queued',lease:null,next_at:new Date(Date.now()+3600000)});return;}
       if(batch[i].saveOnly){
         await activity(db,c.client_key,'job:'+j.id+':'+i,batch[i].kind,batch[i].body);
         await update({cursor_index:i+1});

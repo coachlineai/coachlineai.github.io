@@ -5,7 +5,7 @@ async function wavSample(sample){
   let source;
   try{source=await ctx.decodeAudioData(await sample.arrayBuffer());}
   finally{await ctx.close();}
-  if(source.duration<5||source.duration>60)throw Error('Use a voice sample between 5 and 60 seconds.');
+  if(source.duration<5||source.duration>125)throw Error('Use a voice sample from 5 seconds to about 2 minutes.');
   const rate=24000,offline=new OfflineAudioContext(1,Math.ceil(source.duration*rate),rate);
   const input=offline.createBufferSource();input.buffer=source;input.connect(offline.destination);input.start();
   const pcm=(await offline.startRendering()).getChannelData(0);
@@ -44,13 +44,14 @@ export function setupCreatorVoice(getSample){
     if(!action||busy)return;
     busy=true;draw();
     try{
+      let needsVerification=false;
       if(action==='create'){
         const sample=getSample();if(!sample||!consent.checked)throw Error('Record a sample and confirm permission.');
         status.textContent='Creating your private voice…';
-        const form=new FormData();form.append('sample',await wavSample(sample),'CoachSample.wav');form.append('consent','my-own-voice-v1');
-        await call(action,form);
+        const form=new FormData();form.append('sample',await wavSample(sample),'CoachSample.wav');form.append('consent','my-own-voice-elevenlabs-v1');
+        needsVerification=(await call(action,form)).requiresVerification;
       }else{
-        if(action==='remove'&&!window.confirm('Remove your private Fish Audio voice and turn off voice notes?'))return;
+        if(action==='remove'&&!window.confirm('Remove your private ElevenLabs voice and turn off voice notes?'))return;
         const result=await call(action);
         if(action==='preview'){
           if(url)URL.revokeObjectURL(url);
@@ -60,10 +61,10 @@ export function setupCreatorVoice(getSample){
         if(action==='remove'){if(url)URL.revokeObjectURL(url);url=null;audio.pause();audio.removeAttribute('src');audio.hidden=true;consent.checked=false;}
       }
       await load();
-      status.textContent=({create:'Voice submitted. Preview it when training finishes.',preview:'Listen to the preview, then enable voice notes when you’re ready.',enable:'Voice notes are on. Clients can text VOICE ON in iMessage.',disable:'Voice notes are paused.',remove:'Private AI voice removed.'})[action];
+      status.textContent=({create:needsVerification?'ElevenLabs requires voice verification. Complete it in ElevenLabs, then preview here.':'Voice created. Preview your AI voice to hear a new coaching reply.',preview:'Listen to the preview, then enable voice notes when you’re ready.',enable:'Voice notes are on. Clients can text VOICE ON in iMessage.',disable:'Voice notes are paused.',remove:'Private AI voice removed.'})[action];
     }catch(err){status.textContent=err.message;}
     finally{busy=false;draw();}
   };
-  load().then(()=>{status.textContent=!state.configured?'Fish Audio setup is pending. You can record a sample here.':state.enabled?'Voice notes are on. Clients can text VOICE ON in iMessage.':state.created?'Your private voice is ready to preview.':'Record a sample to create your private voice.';}).catch(e=>{status.textContent=e.message;});
+  load().then(()=>{status.textContent=!state.configured?'ElevenLabs setup is pending. You can record a sample here.':state.enabled?'Voice notes are on. Clients can text VOICE ON in iMessage.':state.created?'Your private voice is ready to preview.':'Record a sample to create your private voice.';}).catch(e=>{status.textContent=e.message;});
   return draw;
 }

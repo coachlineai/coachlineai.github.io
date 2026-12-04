@@ -18,6 +18,7 @@ test('worker registers, checks the provider state, and rejects unknown tickets',
   try {
     await import('../supabase/functions/register-creator-contact/index.ts');
     globalThis.fetch = async (url, options) => {
+      if (url.endsWith('creator_dedicated_connection')) return Response.json([]);
       if (url.endsWith('creator_contact_for_worker')) return Response.json(job ? [job] : []);
       if (url.endsWith('finish_creator_contact')) {
         saved=JSON.parse(options.body);

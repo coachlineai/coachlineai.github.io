@@ -80,7 +80,7 @@ async function confirmPayment(){
         return;
       }
       el('heading').textContent='Payment confirmed';
-      el('message').textContent='Your plan is active. To get personalized plans and Friday check-ins, text COACH ON. Your AI coach uses your questionnaire and any check-in photos or workout screenshots you share. Your trainer can see them. You can text COACH OFF anytime.';
+      el('message').textContent='Your plan is active. To get personalized plans and Friday check-ins, text COACH ON. Your AI coach uses your questionnaire and any check-in photos or workout screenshots you share. Your trainer can see them. You can text COACH OFF anytime. If your trainer offers AI voice notes, text VOICE ON in iMessage to try them.';
       if(/^\+[1-9]\d{7,14}$/.test(result.coachPhone)){
         el('sms').href='sms:'+result.coachPhone;el('sms').hidden=false;
       }

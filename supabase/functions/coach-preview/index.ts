@@ -1,3 +1,4 @@
+import {connectSendblueLine} from '../_shared/connect-sendblue.ts';
 import {trainerInstructions} from '../_shared/trainer.ts';
 import {createClient} from 'npm:@supabase/supabase-js@2.49.8';
 
@@ -30,16 +31,8 @@ Deno.serve(async req=>{
   if(body?.action==='connectPhone'){
     const line=current.data.phone_line;
     if(!line) return reply({error:'No pilot line assigned.'});
-    const url=env('SUPABASE_URL')+'/functions/v1/coach-inbound';
-    const config={url,secret:current.data.webhook_secret,sendblue_numbers:[line]};
-    const headers={'sb-api-key-id':env('SENDBLUE_API_KEY_ID')!,'sb-api-secret-key':env('SENDBLUE_API_SECRET_KEY')!,'Content-Type':'application/json'};
-    const endpoint='https://api.sendblue.co/api/account/webhooks';
-    const res=await fetch(endpoint,{method:'POST',headers,body:JSON.stringify({type:"receive",webhooks:[config]})});
-    const registered=await fetch(endpoint,{headers});
-    const result=await registered.json();
-    const receive=result.webhooks?.receive??result.receive??[];
-    const matched=Array.isArray(receive)&&receive.some(h=>h===url||h?.url===url);
-    return reply(matched?{connected:true}:{error:'Webhook registration could not be verified (HTTP '+res.status+').'});
+    const issue=await connectSendblueLine(env('SUPABASE_URL')!,line,current.data.webhook_secret);
+    return reply(issue?{error:'Sendblue could not confirm this line ('+issue+').'}:{connected:true});
   }
   if(body?.action==='checkLine'){
     const id=env('SENDBLUE_API_KEY_ID'), secret=env('SENDBLUE_API_SECRET_KEY'), number=env('SENDBLUE_TEST_NUMBER');

@@ -1,3 +1,4 @@
+import {prepareVoiceNote} from './voice-note.ts';
 import {checkPhoto,photoCaption,photoGuide} from './photo-check.ts';
 import {offlinePhotoReply, exerciseDemos, visualInstructions, mealVisualReply} from './visuals.ts';
 import {pilotTurn} from './pilot-chat.ts';
@@ -76,6 +77,7 @@ async function deliverCoachMessages(number: string, line: string, answer: string
       signal: AbortSignal.timeout(10000),
       body: JSON.stringify({number, from_number:line, content, ...(mediaUrl ? {media_url:mediaUrl} : {})})
     });
+    if (!response.ok && response.status >= 400 && response.status < 500 && response.status !== 408) throw Error('send declined');
     if (!response.ok || !(await response.json()).message_handle) throw Error('send unconfirmed');
   }
   await send(answer, photo);
@@ -236,7 +238,10 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
   const tester = env('SENDBLUE_TEST_NUMBER');
   const sender = m?.from_number;
   if (m?.is_outbound !== false || typeof sender!=='string' || !/^\+[1-9]\d{7,14}$/.test(sender) || sender===pilot.phone_line || m.to_number !== pilot.phone_line || m.group_id) return done();
-  const routing=await db.rpc('client_message_owner',{sender,destination:m.to_number,greeting:typeof m.content==='string'?m.content.trim():''});
+  let caption = typeof m.content === 'string' ? m.content.trim() : '';
+  const media = typeof m.media_url === 'string' ? m.media_url.trim() : '';
+  if ((!caption && !media) || caption.length>1000 || typeof m.message_handle !== 'string' || !m.message_handle || m.message_handle.length>200) return done();
+  const routing=await db.rpc('client_message_owner',{sender,destination:m.to_number,greeting:m.opted_out?'STOP':caption});
   if(routing.error)return new Response(null,{status:503});
   if(routing.data==='00000000-0000-0000-0000-000000000000' || (!gateway.creator_id && !routing.data)){
     if(!m.opted_out && !/^(stop|stopall|unsubscribe|cancel|end|quit|start|help)$/i.test(String(m.content||'').trim())) {
@@ -244,6 +249,15 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
       await sendCoachMessages(sender,gateway.phone_line,'Open your coach’s page and send the greeting shown in Messages so I can find your coaching profile.','');
     }
     return done();
+  }
+  if(gateway.creator_id && !routing.data && !m.opted_out && !/^(stop|stopall|unsubscribe|cancel|end|quit|start|help)$/i.test(caption)) {
+    const page=await db.from('published_pages').select('slug').eq('content->>phone',gateway.phone_line).limit(1).maybeSingle();
+    if(page.error)return new Response(null,{status:503});
+    if(page.data?.slug){
+      const join='https://coachlineai.github.io/join.html?coach='+encodeURIComponent(page.data.slug);
+      await sendCoachMessages(sender,gateway.phone_line,'Welcome to Coachline! Start here to set up coaching: '+join+'\n\nThen send the suggested greeting in this thread.','');
+      return done();
+    }
   }
   if(routing.data && routing.data!==gateway.creator_id){
     const scoped=await db.from('coach_preview_sessions').select('published_style').eq('creator_id',routing.data).single();
@@ -263,9 +277,6 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
     if(account.error)return new Response(null,{status:503});
     allowCoaching=Boolean(account.data);
   }
-  let caption = typeof m.content === 'string' ? m.content.trim() : '';
-  const media = typeof m.media_url === 'string' ? m.media_url.trim() : '';
-  if ((!caption && !media) || caption.length>1000 || typeof m.message_handle !== 'string' || !m.message_handle || m.message_handle.length>200) return done();
   if (m.opted_out || /^(stop|stopall|unsubscribe|cancel|end|quit|start)$/i.test(caption)) {
     const paused = !!m.opted_out || !/^start$/i.test(caption);
     const updated = await db.from('coach_client_intake').update({coaching_paused:paused}).eq('creator_id',pilot.creator_id).eq('phone',sender);
@@ -349,7 +360,7 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
       }catch{return new Response(null,{status:503});}
     }
     if(!media && /^voice off$/i.test(caption)){
-      const off=await db.rpc('coach_voice_command',{client:row.data.client_key,handle:m.message_handle,command:'VOICE OFF',imessage:String(m.service).toLowerCase()==='imessage'});
+      const off=await db.rpc('client_elevenlabs_command',{client:row.data.client_key,handle:m.message_handle,command:'VOICE OFF',imessage:String(m.service).toLowerCase()==='imessage'});
       if(off.error)return new Response(null,{status:503});
     }
     const setup = intake.stage==='onboarding';
@@ -388,6 +399,15 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
       return done();
     }
     await sendCoachMessages(sender,pilot.phone_line,'Coachline AI coaching is for adults 18 and older.','');
+    return done();
+  }
+  if(!media && /^voice (on|yes|off)$/i.test(caption)){
+    const reply=await db.rpc('client_elevenlabs_command',{
+      client:profile.client_key,handle:m.message_handle,command:caption.toUpperCase(),
+      imessage:String(m.service).toLowerCase()==='imessage'
+    });
+    if(reply.error)return new Response(null,{status:503});
+    if(reply.data)await sendCoachMessages(sender,pilot.phone_line,reply.data,'');
     return done();
   }
   if(!media && /^photos off[.!]?$/i.test(caption)){
@@ -456,17 +476,6 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
       if(!pending)await sendCoachMessages(sender,pilot.phone_line,await withDashboard(answer),'');
       await read(db.from('coach_phone_turns').update({state:'accepted',answer:pending?'Onboarding confirmed. Starter plan delivery queued.':answer}).eq('handle',m.message_handle));
     }catch{await db.from('coach_phone_turns').update({state:'delivery_unconfirmed'}).eq('handle',m.message_handle);}
-    return done();
-  }
-  if(!media && /^voice (on|yes|off)$/i.test(caption)){
-    let message='Voice notes are paused. You can keep chatting with your coach here by text.';
-    if(/^voice off$/i.test(caption)){
-      const off=await db.rpc('coach_voice_command',{client:client.data.client_key,handle:m.message_handle,command:'VOICE OFF',imessage:String(m.service).toLowerCase()==='imessage'});
-      if(off.error)return new Response(null,{status:503});
-      if(!off.data)return done();
-      message=off.data;
-    }
-    await sendCoachMessages(sender,pilot.phone_line,message,'');
     return done();
   }
   const dashboardCommand=!media && /^(?:my (?:plan|progress|dashboard|calendar)|dashboard|progress|calendar)[.!?]*$/i.test(caption);
@@ -570,9 +579,22 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
       if (reacted) answer = answer.slice(prefix[0].length);
     }
     const body=await withDashboard(answer);
+    const voiceNote=!media && !demo && !photo
+      ? await prepareVoiceNote(db,client.data.client_key,pilot.creator_id,m.service,answer) : null;
     await finishWaitNotice();
     phase='delivery_unconfirmed';
-    await sendCoachMessages(sender, pilot.phone_line, body, demo, photo);
+    if (voiceNote) {
+      try {
+        await sendCoachMessages(sender,pilot.phone_line,body.slice(answer.length).trim(),'',
+          voiceNote);
+      } catch (err) {
+        // A timeout may already have delivered the note. Only retry a confirmed refusal.
+        if (!(err instanceof Error) || err.message !== 'send declined') throw err;
+        await sendCoachMessages(sender,pilot.phone_line,body,'');
+      }
+    } else {
+      await sendCoachMessages(sender,pilot.phone_line,body,demo,photo);
+    }
     const saved = await turns().update({state:'accepted',answer}).eq('handle',m.message_handle).select('handle').single();
     if (saved.error) console.error('Could not save delivered coaching turn', saved.error.code);
 
