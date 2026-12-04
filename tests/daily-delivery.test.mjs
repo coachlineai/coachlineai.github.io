@@ -40,7 +40,8 @@ test('daily training is sent in advance, and rest days suppress proof reminders'
   assert.match((await check('Training plan',{override:'Rest day requested by client'}))[0],/Rest day/);
   assert.deepEqual(await check('Workout',{override:'Rest day requested by client',followup:true}),[]);
   assert.match((await check('Workout',{followup:true,logs:[{kind:'workout_done'}]}))[0],/active calories/);
-  assert.deepEqual(await check('Workout',{followup:true,logs:[{kind:'burn'}]}),[]);
+  assert.match((await check('Workout',{followup:true,logs:[{kind:'burn'}]}))[0],/workout snap/);
+  assert.deepEqual(await check('Workout',{followup:true,logs:[{kind:'burn'},{kind:'workout_snap'},{kind:'workout_details',exercise_sets:[{name:'Rows',reps:[8,8]}]}]}),[]);
 });
 
 test('dinner follow-up uses the client menu, and stops after logged nutrition or opt-out',async()=>{

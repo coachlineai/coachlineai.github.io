@@ -1,5 +1,6 @@
+import {workoutSessions} from './workout.js';
 import {renderJourney,renderPhotoGallery} from './journey.js?v=views3';
-import {nutritionEstimate,macroTargets,formatTarget} from './nutrition.js?v=goals1';
+import {nutritionEstimate,macroTargets,formatTarget} from './nutrition.js?v=workout1';
 const $=s=>document.querySelector(s);
 const api='https://kvpngwwaemdjwchslcov.supabase.co/rest/v1/rpc/';
 const key='sb_publishable_Ls2Da1rHiPIT8VR-9RbSGw_FkS_ofgL';
@@ -95,9 +96,30 @@ function routine(view,day,scope='All'){
  if(scope!=='Meals'){
   const checked=rows('workout_done',day).length>0||rows('burn',day).length>0;
   const restDay=/^rest\b/i.test(workout||'');
-  if(restDay)el(box,'p','Rest day');
+  if(restDay)el(box,'p',workout);
   else if(workout||checked)task('Workout',workout,checked);
   else el(box,'p','Your training session will appear here when your coach shares a plan.','muted');
+  const sessions=workoutSessions(data.events,day,eventDay);
+  sessions.forEach((session,index)=>{
+    const log=el(box,'section',null,'session-log');
+    el(log,'h4',(sessions.length>1?'Session '+(index+1):'Workout log')+' · '+session.status);
+    let sets=0,reps=0;
+    for(const ex of session.exercises.values()){
+      sets+=ex.reps.length;reps+=ex.reps.reduce((sum,n)=>sum+n,0);
+      el(log,'p',ex.name+' · '+ex.reps.join(' / ')+' reps');
+    }
+    if(sets)el(log,'strong',sets+' sets · '+reps+' total reps');
+    if(session.activeKcal!==null)el(log,'p',session.activeKcal+' active kcal from tracker');
+    if(session.status==='Skipped')return;
+    if(!sets&&session.status==='Completed')el(log,'p','Strength workout? Text the exercise and reps you finished in each set.','muted');
+    for(const [items,label,missing] of [[session.snaps,'Workout snap','Send a workout snap in Messages.'],[session.trackers,'Tracker screenshot','If you use a tracker, send its workout summary with active calories.']]){
+      if(!items.length){if(session.status==='Completed')el(log,'p',missing,'muted');continue;}
+      for(const item of items){
+        const b=el(log,'button',label,'session-photo');b.type='button';b.setAttribute('aria-label','Open '+label.toLowerCase());
+        loadPhoto(b,item.id,label);
+      }
+    }
+  });
   if(workout&&!restDay&&!checked&&day<=today()&&day>=shift(today(),-7)&&!preview){
    const more=el(box,'details');el(more,'summary','Missed this session?');
    const label=el(more,'label','Which day works better?');const pick=el(label,'input');pick.type='date';pick.min=shift(today(),1);pick.max=shift(today(),14);pick.value=pick.min;
@@ -119,7 +141,7 @@ function plan(view,kind,day){
  const history=el(box,'details');el(history,'summary','Plan history ('+seq.length+')');
  for(const e of [...seq].reverse()){el(history,'p',fmt(local(new Date(e.at)),{month:'short',day:'numeric',year:'numeric'}),'date');el(history,'p',e.body,'copy');}
 }
-const labels={workout_schedule:'Rescheduled workout',meal_done:'Meal completed',client_status:'Reported activity',progress:'Progress photo',meal_log:'Meal logged',workout_done:'Workout completed',burn:'Workout calories',checkin_note:'Your check-in',review:'Coach feedback',friday:'Friday check-in',meal:'Meal plan updated',workout:'Workout plan updated'};
+const labels={workout_details:'Exercises logged',workout_schedule:'Rescheduled workout',meal_done:'Meal completed',client_status:'Reported activity',progress:'Progress photo',meal_log:'Meal logged',workout_done:'Workout completed',burn:'Workout calories',checkin_note:'Your check-in',review:'Coach feedback',friday:'Friday check-in',meal:'Meal plan updated',workout:'Workout plan updated'};
 let unit='lb', weightEntry;
 let photoObserver;
 const photoUrls=new Map();
@@ -180,7 +202,7 @@ function calendar(view){
  }
  const bar=el(view,'div',null,'controls');el(bar,'h2',fmt(selected,{weekday:'short',month:'short',day:'numeric'}));const label=el(bar,'label','Show');const pick=el(label,'select');for(const f of ['All','Meals','Workouts'])el(pick,'option',f);pick.value=filter;pick.onchange=()=>{filter=pick.value;render()};
  routine(view,selected,filter);if(filter!=='Workouts')plan(view,'meal',selected);if(filter!=='Meals')plan(view,'workout',selected);
- el(view,'h2','Logged that day');timeline(view,data.events.filter(e=>eventDay(e)===selected&&(filter==='Meals'?['meal_log','meal_done']:filter==='Workouts'?['burn','workout_done','workout_schedule']:['workout_schedule','meal_done','meal_log','burn','workout_done','review','checkin_note']).includes(e.kind)));
+ el(view,'h2','Logged that day');timeline(view,data.events.filter(e=>eventDay(e)===selected&&(filter==='Meals'?['meal_log','meal_done']:filter==='Workouts'?['burn','workout_done','workout_details','workout_schedule']:['workout_schedule','meal_done','meal_log','burn','workout_done','workout_details','review','checkin_note']).includes(e.kind)));
 }
 function render(){
  clearPhotos();const view=$('#view');view.replaceChildren();$('#section').textContent=tab;
@@ -259,5 +281,7 @@ if(preview){const stamp=new Date().toISOString();data={name:'Alex',startDay:shif
  {kind:'meal',at:stamp,body:'Monday: Yogurt and berries, a chicken wrap, and bean chili.\nThursday: Oatmeal, a lentil bowl, and salmon with rice.'},
  {kind:'workout',at:stamp,body:'Monday: Strength session, 30 minutes.\nThursday: Walk for 25 minutes.'},
  {kind:'meal_log',at:stamp,day:today(),body:'Breakfast wrap',kcal:410,macros:{protein:24,carbs:47,fat:14}},
+ {kind:'workout_done',at:stamp,day:today(),body:'Finished my workout',exercises:[{name:'Squats',reps:[10,8,8]}]},
+ {kind:'workout_schedule',at:stamp,day:shift(today(),-1),body:'Rest day · Client skipped'},
  {kind:'burn',at:stamp,day:today(),body:'Active calories from a tracked workout.',kcal:240}]};$('#status').textContent='Preview · Sample client data';render();}
 else{refresh();document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!document.querySelector('dialog[open]'))refresh()});setInterval(()=>{if(!document.hidden&&!document.querySelector('dialog[open]'))refresh()},60000);}

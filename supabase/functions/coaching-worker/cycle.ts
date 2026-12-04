@@ -1,3 +1,4 @@
+import {coachingNutrition} from '../_shared/nutrition.js';
 export const consentCopy='Want personalized plans and weekly check-ins? Google Gemini processes your questionnaire, any check-in photos you choose to share, and workout screenshots. Your trainer can view the messages and uploads. Reply COACH ON to agree or COACH OFF anytime to turn this off.';
 type Database = any;
 export async function read(query:any){const r=await query;if(r.error)throw r.error;return r.data;}
@@ -7,7 +8,7 @@ export function modelProfile(row:any){
   const today=new Date().toISOString().slice(0,10);
   const age=birth_date?Number(today.slice(0,4))-Number(birth_date.slice(0,4))-Number(today.slice(5)<birth_date.slice(5)):null;
   if(age===null || age<18)for(const k of ['target_weight_kg','weekly_pace_lb','weight_kg','height_cm'])delete answers[k];
-  return {...answers,age};
+  return {...answers,age,...(age!==null && age>=18 && row.weight_kg && row.height_cm ? {dashboardTargets:coachingNutrition(row)} : {})};
 }
 export function routineClock(zone: string | null, now = new Date()) {
   if(!zone)return null;

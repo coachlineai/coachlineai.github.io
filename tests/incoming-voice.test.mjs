@@ -46,7 +46,8 @@ async function incoming({words=question,content='',eligible=true,consent=true,ag
         then(ok,fail){return Promise.resolve({data:[]}).then(ok,fail)}
       };return q;
     },
-    rpc(name){
+    rpc(name,args){
+      if(name==='record_workout_checkin'){writes.push(['client_activity',{kind:args.entry_kind,body:args.summary}]);return Promise.resolve({data:args.training_day});}
       const answers={client_message_owner:'owner',pilot_client_ready:true,coach_has_paid_access:eligible,
         attributed_client_message_gate:{stage:'coach',ready:true,age},client_baseline_step:null,
         claim_client_chat_turn:duplicate?'duplicate':eligible?'claimed':'unpaid',issue_client_progress_link:'test'};
