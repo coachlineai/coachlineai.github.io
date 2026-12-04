@@ -1,25 +1,9 @@
 import {db,SUPABASE_URL,PUBLISHABLE_KEY} from './supabase-client.js';
 
-async function wavSample(sample){
-  const ctx=new AudioContext();
-  let source;
-  try{source=await ctx.decodeAudioData(await sample.arrayBuffer());}
-  finally{await ctx.close();}
-  if(source.duration<5||source.duration>125)throw Error('Use a voice sample from 5 seconds to about 2 minutes.');
-  const rate=24000,offline=new OfflineAudioContext(1,Math.ceil(source.duration*rate),rate);
-  const input=offline.createBufferSource();input.buffer=source;input.connect(offline.destination);input.start();
-  const pcm=(await offline.startRendering()).getChannelData(0);
-  const bytes=new ArrayBuffer(44+pcm.length*2),v=new DataView(bytes);
-  const tag=(at,name)=>new Uint8Array(bytes,at,name.length).set(new TextEncoder().encode(name));
-  tag(0,'RIFF');v.setUint32(4,bytes.byteLength-8,true);tag(8,'WAVE');tag(12,'fmt ');
-  v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);v.setUint32(24,rate,true);
-  v.setUint32(28,rate*2,true);v.setUint16(32,2,true);v.setUint16(34,16,true);tag(36,'data');v.setUint32(40,pcm.length*2,true);
-  for(let i=0;i<pcm.length;i++){const value=Math.max(-1,Math.min(1,pcm[i]));v.setInt16(44+2*i,Math.round(value*(value<0?32768:32767)),true);}
-  return new Blob([bytes],{type:'audio/wav'});
-}
 export function setupCreatorVoice(getSample){
-  const box=document.querySelector('#ai-voice-settings'),status=box.querySelector('[role=status]'),audio=box.querySelector('audio');
+  const box=document.querySelector('#ai-voice-settings'),status=box.querySelector('#ai-voice-status'),audio=box.querySelector('audio');
   const consent=box.querySelector('input'),buttons=Object.fromEntries([...box.querySelectorAll('[data-voice-action]')].map(b=>[b.dataset.voiceAction,b]));
+  const hint=box.querySelector('#voice-create-hint');
   let state={},busy=false,url=null;
   async function call(action,form){
     const {data:{session}}=await db.auth.getSession();
@@ -32,6 +16,10 @@ export function setupCreatorVoice(getSample){
   }
   function draw(){
     consent.parentElement.hidden=!!state.exists;
+    hint.hidden=!!state.exists || busy;
+    hint.textContent=state.configured===undefined?'Checking voice setup…':!state.configured?'ElevenLabs setup is pending.':
+      !getSample()?'Record and stop a sample, or upload an audio file.':
+      !consent.checked?'Sample ready. Check “This is my voice” to enable Create private voice.':'Sample ready. Tap Create private voice.';
     for(const [action,b] of Object.entries(buttons)){
       b.hidden=action==='create'?!!state.exists:action==='remove'? !state.exists:action==='disable'?!state.enabled:action==='enable'?(!state.previewed||state.enabled):!state.created;
       b.disabled=busy||(action!=='disable'&&!state.configured)||(action==='create'&&(!getSample()||!consent.checked));
@@ -48,7 +36,7 @@ export function setupCreatorVoice(getSample){
       if(action==='create'){
         const sample=getSample();if(!sample||!consent.checked)throw Error('Record a sample and confirm permission.');
         status.textContent='Creating your private voice…';
-        const form=new FormData();form.append('sample',await wavSample(sample),'CoachSample.wav');form.append('consent','my-own-voice-elevenlabs-v1');
+        const form=new FormData();form.append('sample',sample,'CoachSample.wav');form.append('consent','my-own-voice-elevenlabs-v1');
         needsVerification=(await call(action,form)).requiresVerification;
       }else{
         if(action==='remove'&&!window.confirm('Remove your private ElevenLabs voice and turn off voice notes?'))return;
@@ -65,6 +53,6 @@ export function setupCreatorVoice(getSample){
     }catch(err){status.textContent=err.message;}
     finally{busy=false;draw();}
   };
-  load().then(()=>{status.textContent=!state.configured?'ElevenLabs setup is pending. You can record a sample here.':state.enabled?'Voice notes are on. Clients can text VOICE ON in iMessage.':state.created?'Your private voice is ready to preview.':'Record a sample to create your private voice.';}).catch(e=>{status.textContent=e.message;});
+  load().then(()=>{status.textContent=!state.configured?'ElevenLabs setup is pending. You can record a sample here.':state.enabled?'Voice notes are on. Clients can text VOICE ON in iMessage.':state.created?'Your private voice is ready to preview.':'';}).catch(e=>{hint.hidden=true;status.textContent=e.message;});
   return draw;
 }

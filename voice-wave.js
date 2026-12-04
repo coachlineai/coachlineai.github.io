@@ -1,3 +1,4 @@
+import {maxRecordingSeconds} from './voice-sample.js';
 const bars = 44;
 const AudioEngine = window.AudioContext || window.webkitAudioContext;
 
@@ -73,7 +74,7 @@ export function voiceWave(root, player) {
         peaks.shift();peaks.push(Math.min(1,Math.sqrt(rms)*1.8));paint();
         const label=peak>=.96?'Too loud · move back':rms<.004?'Very quiet · speak closer':rms<.025?'Low input':'Voice detected';
         if(level.textContent!==label)level.textContent=label;
-        time.textContent=clock(Math.min(30,(t-start)/1000))+' / 0:30';
+        time.textContent=clock(Math.min(maxRecordingSeconds,(t-start)/1000))+' / '+clock(maxRecordingSeconds);
       }
       frame=requestAnimationFrame(tick);
     }
@@ -84,7 +85,9 @@ export function voiceWave(root, player) {
 }
 export function startAudioEngine(){
   if(!AudioEngine)return null;
-  const engine=new AudioEngine();
-  engine.resume().catch(()=>{});
-  return engine;
+  try {
+    const engine=new AudioEngine();
+    engine.resume().catch(()=>{});
+    return engine;
+  } catch { return null; }
 }

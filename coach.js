@@ -1,7 +1,8 @@
 import {personalities,toneList,restorePublishedStyle} from './coach-style.js';
-import {setupCreatorVoice} from './creator-voice.js?v=eleven-voice';
+import {setupCreatorVoice} from './creator-voice.js?v=phone-recording';
 import {db} from './supabase-client.js';
-import {voiceWave,startAudioEngine} from './voice-wave.js';
+import {captureVoice,prepareVoiceFile,isAudioFile,maxRecordingSeconds} from './voice-sample.js';
+import {voiceWave,startAudioEngine} from './voice-wave.js?v=phone-recording';
 const choices = {
   tone: ['Personalities · Select any combination', ...personalities],
   emoji: ['Emoji use', 'None', 'Light', 'Expressive'],
@@ -24,7 +25,7 @@ export async function initCoach(owner) {
   const $ = selector => root.querySelector(selector);
   const status = $('#coach-status');
   const data = {styleNotes:'', greetingExample:'', tone:['Motivating'], emoji:'Light', adjust:choices.adjust[1], text:greetings.text[0], call:greetings.call[0], consent:false, audio:null};
-  let objectUrl, recorder, database, saving = false;
+  let objectUrl, database, saving = false;
   const save = $('#save-coach'), publish = $('#publish-coach');
   let pilot=false;
   let draft, publishedStyle, baseline={...data};
@@ -135,77 +136,89 @@ export async function initCoach(owner) {
     select.value = data[key];
     select.onchange = () => { data[key] = select.value; changed(); };
   }
-  const consent = $('#voice-consent'), upload = $('#voice-file'), record = $('#record-coach');
+  const upload = $('#voice-file'), record = $('#record-coach');
   const player = $('#voice-audio'), voiceStatus = $('#voice-state');
   const wave=voiceWave(root,player);
-  const updateVoiceControls=setupCreatorVoice(()=>data.consent?data.audio:null);
-  function refreshVoice() {
+  let phase='idle', stopCapture, preparedSample=null;
+  const updateVoiceControls=setupCreatorVoice(()=>phase==='idle'?preparedSample:null);
+  const micAvailable=!!navigator.mediaDevices?.getUserMedia && !!(window.MediaRecorder || window.AudioWorkletNode);
+  function controls(){
     updateVoiceControls();
+    record.disabled=phase==='recording'?false:phase!=='idle' || !micAvailable;
+    record.textContent=phase==='recording'?'Stop recording':'Record sample';
+    upload.disabled=phase!=='idle';
+    $('#remove-voice').disabled=phase!=='idle';
+  }
+  function showSample(){
     player.pause();
-    if (objectUrl) URL.revokeObjectURL(objectUrl);
-    objectUrl = data.audio ? URL.createObjectURL(data.audio) : null;
-    if (objectUrl) player.src = objectUrl;
+    if(objectUrl)URL.revokeObjectURL(objectUrl);
+    objectUrl=data.audio?URL.createObjectURL(data.audio):null;
+    if(objectUrl)player.src=objectUrl;
     else player.removeAttribute('src');
     player.load();
     wave.sample(data.audio);
-    $('#remove-voice').hidden = !objectUrl;
-    consent.checked = data.consent;
-    upload.disabled = !data.consent;
-    record.disabled = !data.consent || !navigator.mediaDevices?.getUserMedia || !window.MediaRecorder;
+    $('#remove-voice').hidden=!objectUrl;
+    controls();
   }
-  consent.onchange = () => {
-    data.consent = consent.checked;
-    if (!data.consent) data.audio = null;
-    refreshVoice(); changed();
-  };
-  function attach(blob) {
-    if (blob.size > 10 * 1024 * 1024 || !blob.size) {voiceStatus.textContent = 'Choose a nonempty audio file under 10 MB.'; return;}
-    data.audio = blob;
-    voiceStatus.textContent = 'Sample ready';
-    refreshVoice(); changed();
+  async function acceptSample(sample,edited=true){
+    const rate=new DataView(await sample.slice(24,28).arrayBuffer()).getUint32(0,true);
+    data.audio=preparedSample=sample;
+    data.consent=true; // This local sample may be saved in a draft. Cloning has a separate, explicit authorization.
+    const seconds=Math.round((sample.size-44)/(2*rate));
+    voiceStatus.textContent='Sample ready'+(seconds?' · about '+seconds+' seconds':'')+'. Tap play to listen.';
+    if(edited)changed();
   }
-  upload.onchange = () => {
-    const file = upload.files[0];
-    if (file?.type.startsWith('audio/')) attach(file);
-    else voiceStatus.textContent = 'Choose an audio file.';
-    upload.value = '';
+  function clearSample(){
+    data.audio=preparedSample=null;data.consent=false;showSample();
+  }
+  async function loadFile(file,edited=true){
+    phase='preparing';clearSample();
+    voiceStatus.textContent='Checking your recording…';
+    try{await acceptSample(await prepareVoiceFile(file),edited);}
+    catch(e){voiceStatus.textContent=e.message;}
+    finally{phase='idle';showSample();}
+  }
+  upload.onchange=()=>{
+    const file=upload.files[0];upload.value='';
+    if(!file || phase!=='idle')return;
+    if(isAudioFile(file))void loadFile(file);
+    else voiceStatus.textContent='Choose an audio recording, such as an M4A from Voice Memos.';
   };
-  $('#remove-voice').onclick = () => {data.audio = null; voiceStatus.textContent = ''; refreshVoice(); changed();};
-  record.onclick = async () => {
-    if (recorder?.state === 'recording') { record.disabled=true; recorder.stop(); return; }
-    let stream, engine, stopMeter;
-    record.disabled = true; consent.disabled = true;
-    try {
-      player.pause();
-      upload.disabled=true;
+  $('#remove-voice').onclick=()=>{clearSample();voiceStatus.textContent='';changed();};
+  record.onclick=async()=>{
+    if(phase==='recording'){stopCapture();return;}
+    if(phase!=='idle')return;
+    phase='requesting';clearSample();
+    voiceStatus.textContent='Allow microphone access to start recording.';
+    let stream,engine,stopMeter,timer,capture;
+    try{
+      const request=navigator.mediaDevices.getUserMedia({audio:true});
       engine=startAudioEngine();
-      stream = await navigator.mediaDevices.getUserMedia({audio:true});
-      recorder = new MediaRecorder(stream);
-      const chunks = [];
-      recorder.ondataavailable = e => chunks.push(e.data);
-      if(engine)stopMeter=wave.monitor(stream,engine);
-      recorder.start();
-      record.textContent = 'Stop recording';
-      voiceStatus.textContent = 'Recording up to 2 minutes…';
-      record.disabled = false;
-      const timer = setTimeout(() => {if (recorder.state === 'recording') recorder.stop();},120000);
-      recorder.onstop = () => {
-        clearTimeout(timer); stopMeter?.(); engine?.close().catch(()=>{}); stream.getTracks().forEach(t => t.stop());
-        consent.disabled = false; record.textContent = 'Record sample';
-        const blob=new Blob(chunks,{type:recorder.mimeType});
-        if (!blob.size || blob.size>10*1024*1024) refreshVoice();
-        attach(blob);
+      stream=await request;
+      capture=await captureVoice(stream,engine);
+      phase='recording';
+      stopCapture=()=>{
+        if(phase!=='recording')return;
+        phase='preparing';controls();voiceStatus.textContent='Checking your recording…';capture.stop();
       };
-    } catch {
-      stopMeter?.(); engine?.close().catch(()=>{});
-      stream?.getTracks().forEach(t => t.stop());
-      voiceStatus.textContent = 'Microphone unavailable. You can upload an audio file.';
-      consent.disabled = false; refreshVoice();
+      for(const track of stream.getAudioTracks())track.addEventListener('ended',stopCapture,{once:true});
+      timer=setTimeout(stopCapture,maxRecordingSeconds*1000);
+      controls();voiceStatus.textContent='Recording. Speak now, then tap Stop recording.';
+      if(engine)try{stopMeter=wave.monitor(stream,engine);}catch{/* Audio capture can run without the level meter. */}
+      await acceptSample(await capture.result);
+    }catch(e){
+      voiceStatus.textContent=e.name==='NotAllowedError'?'Microphone access is off. Allow the microphone in your browser settings, or upload a voice memo.':
+        e.name==='NotReadableError'?'The microphone is busy. Close the other recording or upload a voice memo.':
+        e.name==='NotFoundError'?'No microphone found. Use Upload audio to choose a recording.':e.message || 'Couldn’t capture audio. Try uploading a voice memo.';
+    }finally{
+      clearTimeout(timer);stopMeter?.();
+      stream?.getTracks().forEach(track=>track.stop());engine?.close().catch(()=>{});
+      stopCapture=null;phase='idle';showSample();
     }
   };
   async function persist(publishing) {
     if (!database || saving) return;
-    if (recorder?.state === 'recording' || consent.disabled) {status.textContent = 'Finish recording before saving.'; return;}
+    if (phase!=='idle') {status.textContent = 'Finish recording before saving.'; return;}
     saving = true; root.inert = true;
     if(publishing && pilot){
       const {tone,emoji,styleNotes,greetingExample,text,adjust}=data;
@@ -227,5 +240,8 @@ export async function initCoach(owner) {
   save.onclick = () => persist(false);
   publish.onclick = () => persist(true);
   $('#keep-testing').onclick = () => {$('#coach-next').hidden = true; $('#coach-contact a').focus();};
-  refreshVoice(); render(); root.inert=false;
+  const savedSample=data.consent && data.audio;
+  showSample();render();root.inert=false;
+  if(savedSample)void loadFile(savedSample,false);
+  else if(!micAvailable)voiceStatus.textContent='Use Upload audio to choose a voice memo from your phone.';
 }

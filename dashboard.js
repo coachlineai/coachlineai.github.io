@@ -3,7 +3,7 @@ import {startCoachingCounts} from './coaching-feed.js?v=open-enrollment';
 import {initSettings, showSettingsTab} from './settings.js?v=delete1';
 import {renderClientTest} from './client-test.js?v=draftqr1';
 import {db,requireUser,accountPage,publicLink,protectRestoredPage} from './supabase-client.js';
-import { initCoach } from './coach.js?v=hip-tone';
+import { initCoach } from './coach.js?v=phone-recording';
 import {initBilling} from './billing.js?v=open-enrollment';
 import { initIncome } from './income.js?v=pilot8';
 import { showClients } from './clients.js?v=coaching2';
