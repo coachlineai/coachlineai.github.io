@@ -1,3 +1,4 @@
+import {paidCallOffer} from '../_shared/call-payment.ts';
 import Stripe from 'npm:stripe@16.12.0';
 import {createClient} from 'npm:@supabase/supabase-js@2.49.8';
 
@@ -118,6 +119,14 @@ Deno.serve(async req=>{
           const sessions=await stripe.checkout.sessions.list(subscription?{subscription,limit:1}:{payment_intent:intent,limit:1});
           sessionId=sessions.data[0]?.id;
         }
+      }
+      if(object.object==='checkout.session' && object.metadata?.coachline_call_offer){
+        const ticket=paidCallOffer(object);
+        if(ticket && ['checkout.session.completed','checkout.session.async_payment_succeeded'].includes(event.type)){
+          const result=await db().rpc('credit_member_call',{order_ticket:ticket,stripe_id:object.id});
+          if(result.error)throw result.error;
+        }
+        return reply({received:true});
       }
       if(sessionId) await reconcile(sessionId,stripe);
       return reply({received:true});

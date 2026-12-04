@@ -1,7 +1,7 @@
 import { db } from './supabase-client.js';
 
 export function showSettingsTab(tab) {
-  const selected = ['integrations', 'payments'].includes(tab) ? tab : 'profile';
+  const selected = ['integrations', 'payments', 'calling'].includes(tab) ? tab : 'profile';
   document.querySelectorAll('[data-settings]').forEach(panel => {
     panel.hidden = panel.dataset.settings !== selected;
   });

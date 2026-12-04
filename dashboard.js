@@ -1,9 +1,10 @@
 import {showCreatorContact} from './creator-contact.js?v=clienttest1';
 import {startCoachingCounts} from './coaching-feed.js?v=open-enrollment';
-import {initSettings, showSettingsTab} from './settings.js?v=delete1';
+import {setupPrivateCall} from './creator-call.js?v=settings-2';
+import {initSettings, showSettingsTab} from './settings.js?v=call-settings-2';
 import {renderClientTest} from './client-test.js?v=draftqr1';
 import {db,requireUser,accountPage,publicLink,protectRestoredPage} from './supabase-client.js';
-import { initCoach } from './coach.js?v=creator-format-default';
+import { initCoach } from './coach.js?v=call-settings-2';
 import {initBilling} from './billing.js?v=open-enrollment';
 import { initIncome } from './income.js?v=pilot8';
 import { showClients } from './clients.js?v=coaching2';
@@ -59,4 +60,4 @@ for (const selector of ['#phone', '#coach-contact']) {
   renderClientTest($(selector), slug, Boolean(published.error), page.slug);
 }
 void showCreatorContact(db, $('#creator-contact'), slug);
-if(result.error)throw result.error;profile=result.data;$('h1').textContent='Welcome back, '+profile.full_name;$('#queue').textContent='No connected conversations yet.';initSettings(user,profile);startCoachingCounts();const updateIncome=initIncome();initBilling(user,updateIncome);initCoach(user.id);routeDashboard();document.body.classList.remove('locked');}}catch(e){$('#notice').textContent=e.message;document.body.classList.remove('locked');document.querySelectorAll('[data-open],[data-copy]').forEach(b=>b.disabled=true);}
+if(result.error)throw result.error;profile=result.data;$('h1').textContent='Welcome back, '+profile.full_name;$('#queue').textContent='No connected conversations yet.';initSettings(user,profile);setupPrivateCall().catch(()=>{document.querySelector('#private-coach-call [role=status]').textContent='Could not load call settings. Refresh and try again.';});startCoachingCounts();const updateIncome=initIncome();initBilling(user,updateIncome);initCoach(user.id);routeDashboard();document.body.classList.remove('locked');}}catch(e){$('#notice').textContent=e.message;document.body.classList.remove('locked');document.querySelectorAll('[data-open],[data-copy]').forEach(b=>b.disabled=true);}
