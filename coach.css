@@ -1,4 +1,5 @@
 #coach-view{max-width:1260px;margin:auto}
+#coach-view [hidden]{display:none}
 .coach-bar,.coach-buttons,.coach-preview-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
 .coach-bar{margin-bottom:24px}.coach-bar h1,.coach-preview h2,.coach-card h2{margin:0}
 .coach-bar p,.coach-card p,.coach-preview small{color:#656178}.coach-bar p{margin:4px 0}

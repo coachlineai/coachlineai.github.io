@@ -1,5 +1,5 @@
 import {personalities,toneList,restorePublishedStyle} from './coach-style.js';
-import {setupCreatorVoice} from './creator-voice.js?v=phone-recording';
+import {setupCreatorVoice} from './creator-voice.js?v=save-voice';
 import {db} from './supabase-client.js';
 import {captureVoice,prepareVoiceFile,isAudioFile,maxRecordingSeconds} from './voice-sample.js';
 import {voiceWave,startAudioEngine} from './voice-wave.js?v=phone-recording';
@@ -55,13 +55,17 @@ export async function initCoach(owner) {
     if(error || data?.error) throw Error(data?.error || 'The private preview is unavailable.');
     return data;
   }
-  function displayHistory(turns) {
+  let voice, latestReply;
+  function displayHistory(turns,fresh=false) {
     const rows=turns.map(turn=>{
       const p=document.createElement('p');
       p.textContent=(turn.role==='model'?'Coach: ':'You: ')+turn.parts[0].text;
       return p;
     });
     $('#coach-test-history').replaceChildren(...rows);
+    const last=turns.at(-1);
+    latestReply=last?.role==='model'?last.parts[0].text:'';
+    voice?.setReply(latestReply,fresh);
   }
   async function initPreview() {
     const result=await invokePreview({action:'status'});
@@ -87,7 +91,7 @@ export async function initCoach(owner) {
       }) : {};
       const {tone,emoji,styleNotes,greetingExample,text}=settings||{};
       const reply=await invokePreview({action:'chat',message:input.value,style:{tone,emoji,styleNotes,greetingExample,text}});
-      displayHistory(reply.history); input.value=''; $('#coach-test-status').textContent='';
+      displayHistory(reply.history,true); input.value=''; $('#coach-test-status').textContent='';
     } catch(e){$('#coach-test-status').textContent=e.message;}
     finally{button.disabled=false;}
   };
@@ -140,10 +144,11 @@ export async function initCoach(owner) {
   const player = $('#voice-audio'), voiceStatus = $('#voice-state');
   const wave=voiceWave(root,player);
   let phase='idle', stopCapture, preparedSample=null;
-  const updateVoiceControls=setupCreatorVoice(()=>phase==='idle'?preparedSample:null);
+  voice=setupCreatorVoice(()=>phase==='idle'?preparedSample:null);
+  voice.setReply(latestReply);
   const micAvailable=!!navigator.mediaDevices?.getUserMedia && !!(window.MediaRecorder || window.AudioWorkletNode);
   function controls(){
-    updateVoiceControls();
+    voice.draw();
     record.disabled=phase==='recording'?false:phase!=='idle' || !micAvailable;
     record.textContent=phase==='recording'?'Stop recording':'Record sample';
     upload.disabled=phase!=='idle';

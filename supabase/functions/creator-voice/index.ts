@@ -6,6 +6,8 @@ const db = createClient(url, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
 const headers = {'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization, apikey, content-type, x-client-info','Access-Control-Allow-Methods':'GET,POST,OPTIONS','Cache-Control':'no-store'};
 const json = (data: unknown, status = 200) => Response.json(data, {status, headers});
 const voices = () => db.from('creator_elevenlabs_voices');
+const sampleScript='Hey, this is your AI coach. You showed up today. Let’s go! How did that last set feel?';
+const audioReply=(audio:Uint8Array)=>new Response(audio,{headers:{...headers,'Content-Type':'audio/mpeg'}});
 async function checked(query: any) {
   const {data, error} = await query;
   if (error) throw Error('Could not save voice settings. Refresh and try again.');
@@ -24,7 +26,8 @@ Deno.serve(async req => {
   const owner = auth.data.user.id;
   try {
     const upload = req.headers.get('Content-Type')?.startsWith('multipart/form-data');
-    const action = upload ? 'create' : (await req.json()).action;
+    const body = upload ? null : await req.json();
+    const action = upload ? 'create' : body?.action;
     const row = await checked(voices().select('voice_id,enrollment,previewed_at,enabled').eq('creator_id',owner).maybeSingle());
     if (action === 'status') return json({configured:!!voiceKey(),exists:!!row,created:!!row?.voice_id,enabled:!!row?.enabled,previewed:!!row?.previewed_at});
     if (action === 'create') {
@@ -39,12 +42,13 @@ Deno.serve(async req => {
       if (Number(req.headers.get('content-length')) > 7*1024*1024) return json({error:'Upload up to two minutes of audio.'}, 413);
       const form = await req.formData();
       const audio = form.get('sample');
-      if (form.get('consent') !== 'my-own-voice-elevenlabs-v1' || !(audio instanceof File) || audio.size < 1000 || audio.size > 6*1024*1024)
+      const saveForNotes=form.get('consent')==='my-own-voice-elevenlabs-notes-v1';
+      if ((!saveForNotes && form.get('consent') !== 'my-own-voice-elevenlabs-v1') || !(audio instanceof File) || audio.size < 1000 || audio.size > 6*1024*1024)
         return json({error:'Record your own voice and confirm permission to use ElevenLabs.'}, 400);
       const header = new TextDecoder('ascii').decode(await audio.slice(0,12).arrayBuffer());
       if (!header.startsWith('RIFF') || !header.endsWith('WAVE')) return json({error:'Choose a readable recording.'}, 400);
       const reservation = await checked(voices().insert({creator_id:owner}).select('enrollment').single());
-      let voice = '';
+      let voice = '', requiresVerification=false;
       try {
         const fields = new FormData();
         fields.set('name','Coachline ' + owner.slice(0,8));
@@ -55,11 +59,23 @@ Deno.serve(async req => {
         if (typeof result.voice_id !== 'string' || !result.voice_id) throw Error('ElevenLabs did not return a voice ID.');
         voice = result.voice_id;
         await checked(voices().update({voice_id:voice}).eq('creator_id',owner).eq('enrollment',reservation.enrollment).select('creator_id').single());
-        return json({ok:true,requiresVerification:result.requires_verification === true});
+        requiresVerification=result.requires_verification === true;
       } catch (err) {
         if (voice) await elevenLabs('voices/'+encodeURIComponent(voice),{method:'DELETE'}).catch(()=>{});
         await checked(voices().delete().eq('creator_id',owner).eq('enrollment',reservation.enrollment));
         throw err;
+      }
+      if (!saveForNotes || requiresVerification) return json({ok:true,saved:true,requiresVerification});
+      // The clone is already durable. Retain its ID if verification, synthesis or activation needs a retry.
+      try {
+        const audio=await speak(voice,sampleScript,'mp3_44100_128');
+        const current=await checked(voices().update({previewed_at:new Date().toISOString(),enabled:true})
+          .eq('creator_id',owner).eq('enrollment',reservation.enrollment).is('previewed_at',null).select('creator_id').maybeSingle());
+        if(!current)return json({saved:true,message:'Voice settings changed. Review the current settings below.'});
+        return audioReply(audio);
+      } catch (err) {
+        const reason=err instanceof Error?err.message:'Try Preview AI voice again.';
+        return json({saved:true,message:'Voice saved. '+reason});
       }
     }
     if (!row) return json({error:'Create your coaching voice first.'}, 409);
@@ -76,10 +92,22 @@ Deno.serve(async req => {
       return json({ok:true});
     }
     if (!row.voice_id) return json({error:'Your voice is being created. Refresh in a moment.'}, 409);
+    if(action==='replyNote'){
+      if(!row.enabled)return json({error:'Enable your saved voice to hear this reply.'},409);
+      const session=await checked(db.from('coach_preview_sessions').select('history').eq('creator_id',owner).single());
+      const last=session?.history?.at(-1);
+      const script=last?.role==='model' && last.parts?.[0]?.text;
+      if(typeof script!=='string' || !script.trim() || script!==body?.reply || script.length>650 || /https?:\/\/|www\.|^\s*(?:[-*•]|\d+[.)])\s/m.test(script))
+        return json({error:'Choose a short, current Gemini reply for a voice note.'},409);
+      const audio=await speak(row.voice_id,script,'mp3_44100_128');
+      const stillEnabled=await checked(voices().select('creator_id').eq('creator_id',owner).eq('enrollment',row.enrollment).eq('enabled',true).maybeSingle());
+      if(!stillEnabled)return json({error:'Voice notes were paused or the voice changed.'},409);
+      return audioReply(audio);
+    }
     if (action === 'preview') {
-      const audio = await speak(row.voice_id,'Hey, this is your AI coach. You showed up today. Let’s go! How did that last set feel?', 'mp3_44100_128');
+      const audio = await speak(row.voice_id,sampleScript, 'mp3_44100_128');
       await checked(update({previewed_at:new Date().toISOString()}).select('creator_id').single());
-      return new Response(audio,{headers:{...headers,'Content-Type':'audio/mpeg'}});
+      return audioReply(audio);
     }
     if (action === 'enable' && row.previewed_at && voiceKey()) {
       await checked(update({enabled:true}).select('creator_id').single());
