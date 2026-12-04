@@ -1,4 +1,5 @@
 import {paidCallOffer} from '../_shared/call-payment.ts';
+import {callEmailTag} from '../_shared/call-contact.ts';
 import Stripe from 'npm:stripe@16.12.0';
 import {createClient} from 'npm:@supabase/supabase-js@2.49.8';
 
@@ -54,8 +55,10 @@ async function reconcile(id:string,stripe:Stripe) {
     state=charge.refunded?'ended':'active';
   }
   if (session.status==='expired') state='ended';
+  const emailTag=session.status==='complete' ? await callEmailTag(order.creator_id,session.customer_details?.email) : null;
   const update=await database.from('coaching_orders').update({
     state,paid_through:through,checked_at:checked,payment_intent_id:intent?.id||null,subscription_id:subscription?.id||null,
+    ...(emailTag ? {call_email_tag:emailTag} : {}),
     client_phone:order.client_phone || session.customer_details?.phone || null
   }).eq('session_id',id).or('checked_at.is.null,checked_at.lte.'+checked);
   if(update.error) throw update.error;

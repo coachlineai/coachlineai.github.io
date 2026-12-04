@@ -1,5 +1,6 @@
 import {createClient} from 'npm:@supabase/supabase-js@2.49.8';
 import {callWords,clockAction} from '../_shared/call-script.ts';
+import {callEmailTag,contactEmail} from '../_shared/call-contact.ts';
 
 // Server-to-server adapter. The phone transport must authenticate its carrier events,
 // bind the original incoming numbers to the conversation, and enforce the returned deadline.
@@ -26,7 +27,7 @@ Deno.serve(async req=>{
     const reg=check(await db.rpc('call_registration',{owner_id:line.creator_id,sender:b.caller}));
     if(reg==='unknown'){
       if(!String(b.name||'').trim())return reply({action:'ask_name',say:callWords.hello(config.display_name)});
-      if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(b.email||''))return reply({action:'ask_email',say:callWords.email});
+      if(!contactEmail(b.email))return reply({action:'ask_email',say:callWords.email});
       return reply({action:'hang_up',say:callWords.unknown});
     }
     if(reg!=='bound')return reply({action:'hang_up',say:'Go to my Coachline page and tap Message. Send the first text so I can get your setup link to you. Peace out!'});
@@ -38,8 +39,15 @@ Deno.serve(async req=>{
     // The transport supplies proof of phone ownership (e.g., a verified personal link).
     // Caller ID, spoken contact details, and agent tool arguments alone are insufficient.
     if(b.phoneVerified!==true)return reply({action:'verify_phone',say:'Let’s quickly verify the phone on your coaching account.'});
-    if(!client?.first_name && !String(b.name||'').trim())return reply({action:'ask_name',say:'What should I call you?'});
-    if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(b.email||''))return reply({action:'ask_email',say:callWords.email});
+    const emailTag=await callEmailTag(line.creator_id,b.email);
+    if(b.email && !emailTag)return reply({action:'ask_email',say:callWords.email});
+    const contact=check(await db.rpc('member_call_contact',{
+      owner_id:line.creator_id,sender:b.caller,spoken_name:typeof b.name==='string'?b.name:null,email_tag:emailTag
+    }));
+    if(contact==='ask_name')return reply({action:'ask_name',say:'What should I call you?'});
+    if(contact==='ask_email')return reply({action:'ask_email',say:callWords.email});
+    if(contact==='email_mismatch')return reply({action:'ask_email',say:'Could you spell the email you used for coaching? I couldn’t match that one.'});
+    if(contact!=='ready')return reply({action:'hang_up',say:callWords.unavailable});
     if(client?.coaching_paused)return reply({action:'hang_up',say:'Coaching is paused on this account. You can pick it back up in your dashboard. Peace out!'});
     if(!client?.completed_at){
       if(b.action!=='send_onboarding')return reply({action:'offer_onboarding',say:callWords.onboarding});

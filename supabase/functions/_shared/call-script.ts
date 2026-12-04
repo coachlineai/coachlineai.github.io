@@ -4,7 +4,7 @@ export const callWords = {
   hello:(name:string)=>`Hey, whassup! You’re talking to ${name}’s AI coach. What should I call you?`,
   email:'What email did you use to sign up?',
   looking:'Give me a sec, I’m checking if you’re part of the team.',
-  unknown:'I couldn’t match you to the team yet. Head to my Coachline page and tap Join. Once you’re set up, give me a call back. Peace out!',
+  unknown:'I couldn’t match this phone to the team. If you already joined, call back from the number you signed up with. Otherwise, head to my Coachline page and tap Join. Peace out!',
   onboarding:'I found you! We’ve just gotta finish your setup. Want me to text the link to the number you signed up with?',
   sent:'Just sent it. Finish that and we can get into your plan. Talk soon!',
   unsent:'That text didn’t go through. Open my Coachline page and tap Message to pick up your setup. Peace out!',

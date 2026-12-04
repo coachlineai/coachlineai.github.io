@@ -5,6 +5,15 @@ import {transform} from 'esbuild';
 const script=await readFile(new URL('../supabase/functions/_shared/call-script.ts',import.meta.url),'utf8');
 const moduleFor=async source=>import('data:text/javascript;base64,'+Buffer.from((await transform(source,{loader:'ts',format:'esm'})).code).toString('base64'));
 const {clockAction,callTime}=await moduleFor(script);
+const contact=await readFile(new URL('../supabase/functions/_shared/call-contact.ts',import.meta.url),'utf8');
+const {callEmailTag}=await moduleFor(contact);
+test('spoken and checkout emails match only within the same creator account',async()=>{
+  const tag=await callEmailTag('creator-a',' Member@Example.COM ');
+  assert.match(tag,/^[0-9a-f]{64}$/);
+  assert.equal(tag,await callEmailTag('creator-a','member@example.com'));
+  assert.notEqual(tag,await callEmailTag('creator-b','member@example.com'));
+  for (const invalid of [null,{},'missing-domain@','two@@example.com']) assert.equal(await callEmailTag('creator-a',invalid),null);
+});
 test('call timer offers once the last thirty seconds begin and ends at the boundary',()=>{
   const end=callTime.includedSeconds*1000;
   assert.equal(clockAction(end,149999).action,'coach');
