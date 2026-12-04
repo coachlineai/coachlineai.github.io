@@ -53,14 +53,25 @@ export function opusCaf(input:Uint8Array){
   if(packets.some(p=>!p.length||packetFrames(p)!==frames))throw Error('Variable Opus duration');
   const skip=head[10]+(head[11]<<8),total=frames*packets.length;
   if(granule<=skip||granule>total)throw Error('Invalid duration');
+  // Ogg granules always count 48 kHz samples. Messages' native voice-note
+  // profile uses a mono Opus decoder clocked at 24 kHz (480 frames per 20 ms).
+  // Opus decoders select their output rate and channel count at decode time.
+  const playbackRate=24000, channels=1, framesPerPacket=frames*playbackRate/48000;
   const desc=new Uint8Array(32),d=new DataView(desc.buffer);
-  d.setFloat64(0,48000);desc.set(new TextEncoder().encode('opus'),8);d.setUint32(20,frames);d.setUint32(24,head[9]);
+  d.setFloat64(0,playbackRate);
+  desc.set(new TextEncoder().encode('opus'),8);
+  d.setUint32(20,framesPerPacket);
+  d.setUint32(24,channels);
   const table=new Uint8Array(24),t=new DataView(table.buffer);
-  t.setBigUint64(0,BigInt(packets.length));t.setBigUint64(8,BigInt(total));
-  // Match FFmpeg's CAF muxer: packet timing covers whole decoded packets.
-  // Ogg's end granule and encoder pre-skip are specific to its container.
-  const channels=new Uint8Array(12);
-  new DataView(channels.buffer).setUint32(0,head[9]===1?0x00640001:0x00650002);
-  return join([Uint8Array.of(99,97,102,102,0,1,0,0),chunk('desc',desc),chunk('chan',channels),
+  t.setBigUint64(0,BigInt(packets.length));
+  t.setBigUint64(8,BigInt(framesPerPacket*packets.length));
+  // Core Audio's Opus magic cookie, as written by Apple's afconvert.
+  const cookie=new Uint8Array(28),settings=new DataView(cookie.buffer);
+  settings.setInt32(0,2048); // OPUS_APPLICATION_VOIP
+  settings.setInt32(4,playbackRate);
+  settings.setInt32(8,framesPerPacket);
+  settings.setInt32(12,-1000); // OPUS_AUTO
+  settings.setInt32(16,channels);
+  return join([Uint8Array.of(99,97,102,102,0,1,0,0),chunk('desc',desc),chunk('kuki',cookie),
     chunk('data',join([new Uint8Array(4),...packets])),chunk('pakt',join([table,Uint8Array.from(packets.flatMap(p=>variableInt(p.length)))]))]);
 }

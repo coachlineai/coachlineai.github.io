@@ -39,9 +39,12 @@ test('voice replies upload a native CAF and verify the served bytes before deliv
       chunks.set(hosted.toString('ascii',at,at+4),hosted.subarray(at+12,at+12+size));
       at+=12+size;
     }
-    assert.equal(chunks.get('chan').readUInt32BE(),0x00640001);
-    assert.equal(chunks.get('desc').readUInt32BE(20),960);
-    assert.equal(chunks.get('pakt').readBigUInt64BE(8),4800n);
+    // Sendblue's documented AudioMessage.caf descriptor.
+    assert.equal(chunks.get('desc').toString('hex'),'40d77000000000006f7075730000000000000000000001e00000000100000000');
+    assert.equal(chunks.get('kuki').length,28);
+    assert.deepEqual([0,4,8,12,16,20,24].map(i=>chunks.get('kuki').readInt32BE(i)),[2048,24000,480,-1000,1,0,0]);
+    assert.equal(chunks.get('pakt').readBigUInt64BE(0),5n);
+    assert.equal(chunks.get('pakt').readBigUInt64BE(8),2400n);
     uploads++;
     return Response.json({media_url:'https://storage.googleapis.com/upload-fixture/AudioMessage.caf'});
   });
