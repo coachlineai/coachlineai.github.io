@@ -1,5 +1,5 @@
 import {personalities,toneList,restorePublishedStyle} from './coach-style.js';
-import {setupCreatorVoice} from './creator-voice.js?v=save-voice';
+import {setupCreatorVoice} from './creator-voice.js?v=reply-format';
 import {db} from './supabase-client.js';
 import {captureVoice,prepareVoiceFile,isAudioFile,maxRecordingSeconds} from './voice-sample.js';
 import {voiceWave,startAudioEngine} from './voice-wave.js?v=phone-recording';
@@ -55,17 +55,22 @@ export async function initCoach(owner) {
     if(error || data?.error) throw Error(data?.error || 'The private preview is unavailable.');
     return data;
   }
-  let voice, latestReply;
-  function displayHistory(turns,fresh=false) {
-    const rows=turns.map(turn=>{
+  let voice, latestReply, latestFormat;
+  function displayHistory(turns,format,fresh=false) {
+    const rows=turns.map((turn,index)=>{
       const p=document.createElement('p');
       p.textContent=(turn.role==='model'?'Coach: ':'You: ')+turn.parts[0].text;
+      if(turn.role==='model' && index===turns.length-1 && format==='voice'){
+        const transcript=document.createElement('details'), label=document.createElement('summary');
+        label.textContent='Voice note transcript';transcript.append(label,p);return transcript;
+      }
       return p;
     });
     $('#coach-test-history').replaceChildren(...rows);
     const last=turns.at(-1);
     latestReply=last?.role==='model'?last.parts[0].text:'';
-    voice?.setReply(latestReply,fresh);
+    latestFormat=format;
+    voice?.setReply(latestReply,fresh,format);
   }
   async function initPreview() {
     const result=await invokePreview({action:'status'});
@@ -75,7 +80,7 @@ export async function initCoach(owner) {
     $('#coach-api-test').hidden=false;
     pilot=true;
     publish.textContent='Publish coaching style';
-    displayHistory(result.history);
+    displayHistory(result.history,result.replyFormat);
     if(!result.geminiConfigured) $('#coach-test-status').textContent='Gemini setup is pending.';
   }
   await initPreview().catch(()=>{});
@@ -91,7 +96,7 @@ export async function initCoach(owner) {
       }) : {};
       const {tone,emoji,styleNotes,greetingExample,text}=settings||{};
       const reply=await invokePreview({action:'chat',message:input.value,style:{tone,emoji,styleNotes,greetingExample,text}});
-      displayHistory(reply.history,true); input.value=''; $('#coach-test-status').textContent='';
+      displayHistory(reply.history,reply.replyFormat,true); input.value=''; $('#coach-test-status').textContent='';
     } catch(e){$('#coach-test-status').textContent=e.message;}
     finally{button.disabled=false;}
   };
@@ -145,7 +150,7 @@ export async function initCoach(owner) {
   const wave=voiceWave(root,player);
   let phase='idle', stopCapture, preparedSample=null;
   voice=setupCreatorVoice(()=>phase==='idle'?preparedSample:null);
-  voice.setReply(latestReply);
+  voice.setReply(latestReply,false,latestFormat);
   const micAvailable=!!navigator.mediaDevices?.getUserMedia && !!(window.MediaRecorder || window.AudioWorkletNode);
   function controls(){
     voice.draw();

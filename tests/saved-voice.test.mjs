@@ -3,14 +3,19 @@ import {readFileSync} from 'node:fs';
 import {stripTypeScriptTypes} from 'node:module';
 import test from 'node:test';
 import vm from 'node:vm';
+import {spokenReply} from '../supabase/functions/_shared/reply-speech.ts';
 
 const source=readFileSync(new URL('../supabase/functions/creator-voice/index.ts',import.meta.url),'utf8').replace(/^import .*;$/gm,'');
 const script=new vm.Script(stripTypeScriptTypes(source));
 function harness({verification=false,synthesisError=false}={}){
-  let handler,row=null,clones=0;
+  let handler,row=null,clones=0,preference=null;
   const calls=[], owner='fixture-trainer', line='Strong finish!';
   const db={auth:{getUser:async()=>({data:{user:{id:owner}}})},rpc:async()=>({data:'fitness'}),
     from(table){
+      if(table==='creator_reply_preferences')return {
+        select:()=>({eq:(k,v)=>{assert.equal(k,'creator_id');assert.equal(v,owner);return {maybeSingle:async()=>({data:preference})};}}),
+        upsert:async values=>{assert.equal(values.creator_id,owner);preference=values;return {data:null};}
+      };
       if(table==='coach_preview_sessions')return {select:()=>({eq:(k,v)=>{
         assert.equal(k,'creator_id');assert.equal(v,owner);
         return {single:async()=>({data:{history:[{role:'model',parts:[{text:line}]}]}})};
@@ -36,7 +41,7 @@ function harness({verification=false,synthesisError=false}={}){
       };
     }};
   script.runInNewContext({Deno:{env:{get:()=> 'fixture'},serve:fn=>{handler=fn;}},createClient:()=>db,
-    voiceKey:()=>true,File,FormData,TextDecoder,Response,Error,
+    voiceKey:()=>true,spokenReply,File,FormData,TextDecoder,Response,Error,
     elevenLabs:async(path,req)=>{assert.equal(path,'voices/add');assert.equal(req.body.get('files').type,'audio/wav');clones++;
       return Response.json({voice_id:'private-voice',requires_verification:verification});},
     speak:async(voice,text,format)=>{calls.push({voice,text,format});if(synthesisError)throw Error('Try preview again.');return new Uint8Array([1,2,3]);}
@@ -76,4 +81,15 @@ test('legacy consent still creates a preview-only voice and an unrecognized cons
   assert.equal((await app.save('')).status,400);assert.equal(app.clones(),0);
   const legacy=await app.save('my-own-voice-elevenlabs-v1');assert.equal((await legacy.json()).ok,true);
   assert.equal(app.calls.length,0);assert.equal(app.settings().enabled,false);
+});
+
+test('a creator can save voice-only before recording and see it after enrollment',async()=>{
+  const app=harness();
+  const status=()=>app.action('status').then(r=>r.json());
+  assert.equal((await status()).replyMode,'mixed');
+  assert.equal((await app.action('setReplyMode',{mode:'bad'})).status,400);
+  assert.equal((await app.action('setReplyMode',{mode:'voice_only'})).status,200);
+  assert.equal((await status()).created,false);
+  assert.equal((await status()).replyMode,'voice_only');
+  await app.save();assert.equal((await status()).replyMode,'voice_only');
 });

@@ -1,18 +1,23 @@
 import {speak, voiceKey} from '../_shared/elevenlabs.ts';
 import {opusCaf} from '../_shared/opus-caf.ts';
 
-export async function prepareVoiceNote(db: any, client: string, owner: string, service: unknown, text: string) {
-  // Keep links, structured plans and longer replies readable in the thread.
-  if (String(service).toLowerCase() !== 'imessage' || !voiceKey() || !text.trim() || text.length > 650 ||
-      /https?:\/\/|www\.|^\s*(?:[-*•]|\d+[.)])\s/m.test(text)) return null;
+export async function selectReplyVoice(db:any,client:string,owner:string,service:unknown,eventKey:string){
+  if(String(service).toLowerCase()!=='imessage' || !voiceKey())return null;
+  try{
+    const {data,error}=await db.rpc('reserve_client_reply_voice',{client,owner_id:owner,event_key:eventKey});
+    return !error && typeof data==='string' ? data : null;
+  }catch{return null;}
+}
+
+export async function prepareVoiceNote(db:any,client:string,owner:string,voice:string,text:string){
+  if(!text || !voice || !voiceKey())return null;
   const currentVoice = async () => {
     const {data,error} = await db.rpc('client_elevenlabs_voice',{client,owner_id:owner});
     if (error) throw Error('Voice eligibility unavailable');
     return typeof data === 'string' ? data : null;
   };
   try {
-    const voice = await currentVoice();
-    if (!voice) return null;
+    if (await currentVoice() !== voice) return null;
     const audio = opusCaf(await speak(voice,text,'opus_48000_32'));
     if (await currentVoice() !== voice) return null;
     const file = new FormData();

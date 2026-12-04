@@ -1,3 +1,4 @@
+import {spokenReply} from '../_shared/reply-speech.ts';
 import {connectSendblueLine} from '../_shared/connect-sendblue.ts';
 import {trainerInstructions} from '../_shared/trainer.ts';
 import {createClient} from 'npm:@supabase/supabase-js@2.49.8';
@@ -13,12 +14,12 @@ Deno.serve(async req=>{
   if(!token) return reply({error:'Sign in to Coachline.'},401);
   const {data:{user}}=await db.auth.getUser(token);
   if(!user) return reply({error:'Session expired.'},401);
-  const session=()=>db.from('coach_preview_sessions').select('history,published_style,phone_line,webhook_secret').eq('creator_id',user.id).maybeSingle();
+  const session=()=>db.from('coach_preview_sessions').select('history,published_style,phone_line,webhook_secret,last_preview_format').eq('creator_id',user.id).maybeSingle();
   const current=await session();
   if(current.error) return reply({error:'Preview storage unavailable.'},503);
   if(!current.data) return reply({error:'Private pilot only.'},403);
   const body=await req.json().catch(()=>null);
-  if(body?.action==='status') return reply({history:current.data.history,phoneLine:current.data.phone_line,publishedStyle:current.data.published_style,geminiConfigured:!!env('GEMINI_API_KEY')});
+  if(body?.action==='status') return reply({history:current.data.history,replyFormat:current.data.last_preview_format,phoneLine:current.data.phone_line,publishedStyle:current.data.published_style,geminiConfigured:!!env('GEMINI_API_KEY')});
   if(body?.action==='publishStyle'){
     const source=body.style||{};
     const style:Record<string,unknown>={tone:['Motivating','Serious','Funny','Playful roast','Hip'].filter(t=>Array.isArray(source.tone)&&source.tone.includes(t))};
@@ -53,22 +54,28 @@ Deno.serve(async req=>{
   try {
     const {data,error}=await session();
     if(error||!data) throw Error();
+    const [voice,pref]=await Promise.all([
+      db.from('creator_elevenlabs_voices').select('enabled').eq('creator_id',user.id).maybeSingle(),
+      db.from('creator_reply_preferences').select('reply_mode').eq('creator_id',user.id).maybeSingle()
+    ]);
+    const asVoice=voice.data?.enabled && !pref.error && (pref.data?.reply_mode==='voice_only' || data.last_preview_format!=='voice');
     const turn={role:'user',parts:[{text:message}]};
     const history=[...data.history.slice(-14),turn];
     const style=data.published_style??body.style??{};
     const model=env('GEMINI_MODEL')||'gemini-3.1-flash-lite';
     const res=await fetch('https://generativelanguage.googleapis.com/v1beta/models/'+encodeURIComponent(model)+':generateContent',{
       method:'POST',headers:{'x-goog-api-key':key,'Content-Type':'application/json'},signal:AbortSignal.timeout(25000),
-      body:JSON.stringify({contents:history,systemInstruction:{parts:[{text:trainerInstructions(style)}]},generationConfig:{maxOutputTokens:512}})
+      body:JSON.stringify({contents:history,systemInstruction:{parts:[{text:trainerInstructions(style)+(asVoice?' This reply will be spoken. Use conversational sentences.':'')}]},generationConfig:{maxOutputTokens:512}})
     });
     if(!res.ok) return reply({error:res.status===429?'Gemini quota reached. Try again later.':'Gemini rejected the request. Check the key and model.'});
     const payload=await res.json();
     const answer=payload.candidates?.[0]?.content?.parts?.filter((p:{thought?:boolean})=>!p.thought).map((p:{text?:string})=>p.text||'').join('').trim();
     if(!answer) return reply({error:'Gemini returned no reply. Try another test message.'});
     history.push({role:'model',parts:[{text:answer}]});
-    const saved=await db.from('coach_preview_sessions').update({history,attempt:null}).eq('creator_id',user.id).eq('attempt',id).select('creator_id').single();
+    const replyFormat=asVoice && spokenReply(answer).script?'voice':'text';
+    const saved=await db.from('coach_preview_sessions').update({history,attempt:null,last_preview_format:replyFormat}).eq('creator_id',user.id).eq('attempt',id).select('creator_id').single();
     if(saved.error) throw Error();
-    return reply({history});
+    return reply({history,replyFormat});
   } catch{return reply({error:'Preview could not finish. Try again.'});}
   finally{await db.from('coach_preview_sessions').update({attempt:null}).eq('creator_id',user.id).eq('attempt',id);}
 });

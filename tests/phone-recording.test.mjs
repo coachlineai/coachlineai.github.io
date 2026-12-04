@@ -65,12 +65,12 @@ test('fallback recorder decodes a phone MP4 clip when Web Audio capture is unava
 test('Save voice uses the authorized sample once, restores account status, and plays Gemini’s saved reply',async()=>{
   const actions=['create','enable','preview','disable','remove'];
   const buttons=actions.map(action=>({dataset:{voiceAction:action}}));
-  const consent={checked:false,parentElement:{},focus(){this.focused=true;}},status={},hint={};
+  const consent={checked:false,parentElement:{},focus(){this.focused=true;}},status={},hint={},select={},help={},modeStatus={};
   const player=()=>({hidden:true,getAttribute(){return this.src;},removeAttribute(){delete this.src;},load(){},pause(){}});
   const preview=player(),spoken=player(),hear={},feedback={};
-  const box={querySelectorAll:()=>buttons,querySelector:selector=>({'#voice-create-hint':hint,'#ai-voice-status':status,input:consent,audio:preview})[selector]};
+  const box={querySelectorAll:()=>buttons,querySelector:selector=>({'#coach-reply-mode':select,'#coach-reply-mode-help':help,'#coach-reply-mode-status':modeStatus,'#voice-create-hint':hint,'#ai-voice-status':status,input:consent,audio:preview})[selector]};
   const replyBox={querySelector:selector=>({button:hear,audio:spoken,p:feedback})[selector]};
-  let created=false,sample=null;
+  let created=false,sample=null,mode='mixed';
   const uploads=[], scripts=[];
   const mp3=()=>new Response(new Uint8Array([1,2,3]),{headers:{'Content-Type':'audio/mpeg'}});
   const context=vm.createContext({document:{
@@ -80,13 +80,16 @@ test('Save voice uses the authorized sample once, restores account status, and p
       if(opts.body instanceof FormData){uploads.push(opts.body);created=true;return mp3();}
       const body=JSON.parse(opts.body);
       if(body.action==='replyNote'){scripts.push(body.reply);return mp3();}
-      return Response.json({configured:true,created,exists:created,enabled:created,previewed:created});
+      if(body.action==='setReplyMode'){mode=body.mode;return Response.json({replyMode:mode});}
+      return Response.json({replyMode:mode,configured:true,created,exists:created,enabled:created,previewed:created});
     }});
   vm.runInContext(read('creator-voice.js').replace(/^import .*;$/gm,'').replace('export function','function'),context);
   const tick=()=>new Promise(resolve=>setImmediate(resolve));
   const voice=context.setupCreatorVoice(()=>sample);
   await tick();
   voice.draw();assert.equal(buttons[0].disabled,true);
+  assert.equal(select.value,'mixed');select.value='voice_only';await select.onchange();
+  assert.equal(mode,'voice_only');assert.match(help.textContent,/until you save/);
   sample=coachingWav([new Float32Array(240000).fill(0.1)],24000);
   voice.draw();assert.equal(buttons[0].disabled,false);assert.match(hint.textContent,/This is my voice/);
   const click=()=>box.onclick({target:{closest:()=>buttons[0]}});
@@ -101,7 +104,7 @@ test('Save voice uses the authorized sample once, restores account status, and p
   assert.equal(scripts.length,0);
   reopened.setReply('Nice work today!',true);await tick();
   assert.deepEqual(scripts,['Nice work today!']);assert.equal(spoken.hidden,false);
-  reopened.setReply('Your plan https://example.test',true);await tick();
+  reopened.setReply('Your plan https://example.test',true,'text');await tick();
   assert.equal(replyBox.hidden,true);assert.equal(spoken.hidden,true);assert.equal(scripts.length,1);
   URL.revokeObjectURL(preview.src);
 });

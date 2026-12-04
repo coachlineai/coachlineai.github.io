@@ -1,3 +1,5 @@
+import {prepareVoiceNote,selectReplyVoice} from '../coach-inbound/voice-note.ts';
+import {spokenReply} from '../_shared/reply-speech.ts';
 import {hipGreeting} from '../_shared/personality.ts';
 import {Buffer} from 'node:buffer';
 import {createClient} from 'npm:@supabase/supabase-js@2.49.8';
@@ -208,13 +210,24 @@ async function process(j:any){
       let content=formatCoachText(batch[i].body);
       if(batch[i].kind==='meal')content='🍽️ Meal plan\n\n'+content;
       if(batch[i].kind==='workout')content='💪 Workout plan\n\n'+content;
-      if(batch[i].withDashboard)content+='\n\nView your dashboard: '+await progressLink(db,c.client_key,'today');
-      if(batch[i].kind==='dashboard')content+=': '+await progressLink(db,c.client_key,'today');
+      const speech=c.voice_imessage && !introduction && !invitation && batch[i].kind!=='dashboard' ? spokenReply(content) : null;
+      const voice=speech?.script && await selectReplyVoice(db,c.client_key,c.creator_id,'imessage','job:'+j.id+':'+i);
+      const note=voice && speech && await prepareVoiceNote(db,c.client_key,c.creator_id,voice,speech.script);
+      async function textContent(){
+        if(batch[i].withDashboard)return content+'\n\nView your dashboard: '+await progressLink(db,c.client_key,'today');
+        if(batch[i].kind==='dashboard')return content+': '+await progressLink(db,c.client_key,'today');
+        return content;
+      }
+      const send=(fields:{content:string,media_url?:string})=>fetch('https://api.sendblue.co/api/send-message',{method:'POST',
+        headers:{'Content-Type':'application/json','sb-api-key-id':Deno.env.get('SENDBLUE_API_KEY_ID')!,'sb-api-secret-key':Deno.env.get('SENDBLUE_API_SECRET_KEY')!},
+        signal:AbortSignal.timeout(10000),body:JSON.stringify({number:c.phone,from_number:coach.phone_line,...fields})});
+      const fields=note && speech?{content:speech.links,media_url:note}:{content:await textContent()};
+      if(note && !await canSend(c,dedicated)){await update({state:'queued',lease:null,next_at:new Date(Date.now()+3600000)});return;}
       await update({state:'sending'});
       sending=true;
-      const response=await fetch('https://api.sendblue.co/api/send-message',{method:'POST',
-        headers:{'Content-Type':'application/json','sb-api-key-id':Deno.env.get('SENDBLUE_API_KEY_ID')!,'sb-api-secret-key':Deno.env.get('SENDBLUE_API_SECRET_KEY')!},
-        signal:AbortSignal.timeout(10000),body:JSON.stringify({number:c.phone,from_number:coach.phone_line,content})});
+      let response=await send(fields);
+      if(note && response.status>=400 && response.status<500 && response.status!==408 && response.status!==429)
+        response=await send({content:await textContent()});
       if(response.status===429){sending=false;throw Error('Rate limit');}
       if(!response.ok || !(await response.json()).message_handle)throw Error('Unconfirmed delivery');
       await read(db.rpc('coaching_delivery_step',{job:j.id,token:j.lease,idx:i,ty:batch[i].kind,msg:batch[i].body}));

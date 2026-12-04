@@ -1,6 +1,8 @@
 import {createClient} from 'npm:@supabase/supabase-js@2.49.8';
 import {elevenLabs, speak, voiceError, voiceKey} from '../_shared/elevenlabs.ts';
 
+import {spokenReply} from '../_shared/reply-speech.ts';
+
 const url = Deno.env.get('SUPABASE_URL')!;
 const db = createClient(url, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
 const headers = {'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization, apikey, content-type, x-client-info','Access-Control-Allow-Methods':'GET,POST,OPTIONS','Cache-Control':'no-store'};
@@ -29,7 +31,17 @@ Deno.serve(async req => {
     const body = upload ? null : await req.json();
     const action = upload ? 'create' : body?.action;
     const row = await checked(voices().select('voice_id,enrollment,previewed_at,enabled').eq('creator_id',owner).maybeSingle());
-    if (action === 'status') return json({configured:!!voiceKey(),exists:!!row,created:!!row?.voice_id,enabled:!!row?.enabled,previewed:!!row?.previewed_at});
+    const preferences=()=>db.from('creator_reply_preferences');
+    if (action === 'status') {
+      const settings=await checked(preferences().select('reply_mode').eq('creator_id',owner).maybeSingle());
+      return json({configured:!!voiceKey(),exists:!!row,created:!!row?.voice_id,enabled:!!row?.enabled,
+        previewed:!!row?.previewed_at,replyMode:settings?.reply_mode || 'mixed'});
+    }
+    if (action === 'setReplyMode') {
+      if (!['mixed','voice_only'].includes(body?.mode)) return json({error:'Choose a listed reply format.'},400);
+      await checked(preferences().upsert({creator_id:owner,reply_mode:body.mode},{onConflict:'creator_id'}));
+      return json({replyMode:body.mode});
+    }
     if (action === 'create') {
       if (!voiceKey()) return json({error:'Add the ElevenLabs API key in Coachline’s server settings first.'}, 503);
       if (row) return json({error:'A voice already exists. Refresh to preview or remove it.'}, 409);
@@ -97,9 +109,9 @@ Deno.serve(async req => {
       const session=await checked(db.from('coach_preview_sessions').select('history').eq('creator_id',owner).single());
       const last=session?.history?.at(-1);
       const script=last?.role==='model' && last.parts?.[0]?.text;
-      if(typeof script!=='string' || !script.trim() || script!==body?.reply || script.length>650 || /https?:\/\/|www\.|^\s*(?:[-*•]|\d+[.)])\s/m.test(script))
-        return json({error:'Choose a short, current Gemini reply for a voice note.'},409);
-      const audio=await speak(row.voice_id,script,'mp3_44100_128');
+      const speech=typeof script==='string' && script===body?.reply && spokenReply(script).script;
+      if(!speech)return json({error:'Choose a current Gemini reply for a voice note.'},409);
+      const audio=await speak(row.voice_id,speech,'mp3_44100_128');
       const stillEnabled=await checked(voices().select('creator_id').eq('creator_id',owner).eq('enrollment',row.enrollment).eq('enabled',true).maybeSingle());
       if(!stillEnabled)return json({error:'Voice notes were paused or the voice changed.'},409);
       return audioReply(audio);

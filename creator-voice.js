@@ -7,6 +7,9 @@ export function setupCreatorVoice(getSample){
   const buttons=Object.fromEntries([...box.querySelectorAll('[data-voice-action]')].map(b=>[b.dataset.voiceAction,b]));
   const replyBox=document.querySelector('#coach-reply-note'), replyButton=replyBox.querySelector('button');
   const replyPlayer=replyBox.querySelector('audio'), replyStatus=replyBox.querySelector('p');
+  const modeSelect=box.querySelector('#coach-reply-mode'),modeHelp=box.querySelector('#coach-reply-mode-help');
+  const modeStatus=box.querySelector('#coach-reply-mode-status');
+  let savingMode=false;
   let state={},busy=false,reply='',revision=0,replyBusy=false;
 
   async function call(action,form=null,fields={}){
@@ -51,15 +54,21 @@ export function setupCreatorVoice(getSample){
       if(version===revision){replyBusy=false;drawReply();}
     }
   }
-  function setReply(text,fresh=false){
+  function setReply(text,fresh=false,format){
     resetReply();
-    reply=typeof text==='string' && text.trim() && text.length<=650 && !/https?:\/\/|www\.|^\s*(?:[-*•]|\d+[.)])\s/m.test(text) ? text : '';
+    reply=format!=='text' && typeof text==='string' ? text : '';
     drawReply();
     if(fresh)void generateReply(false);
   }
   replyButton.onclick=()=>generateReply(true);
 
   function draw(){
+    modeSelect.disabled=savingMode || busy || !state.replyMode;
+    if(!savingMode && state.replyMode)modeSelect.value=state.replyMode;
+    if(state.replyMode){
+      const pattern=state.replyMode==='voice_only'?'Every eligible coaching reply is a voice note.':'Each client gets a voice note first, then a text, alternating on eligible coaching replies.';
+      modeHelp.textContent=pattern+(state.enabled?' Clients opt in on iMessage with VOICE ON, then VOICE YES. Other clients get text.':' Coaching replies use text until you save and enable a voice.');
+    }
     consent.parentElement.hidden=!!state.exists;
     hint.hidden=!!state.exists || busy;
     hint.textContent=state.configured===undefined?'Checking voice setup…':!state.configured?'ElevenLabs setup is pending.':
@@ -69,7 +78,7 @@ export function setupCreatorVoice(getSample){
     for(const [action,b] of Object.entries(buttons)){
       b.hidden=action==='create'?!!state.exists:action==='remove'?!state.exists:action==='disable'?!state.enabled:
         action==='enable'?(!state.previewed||state.enabled):!state.created;
-      b.disabled=busy || (action!=='disable' && !state.configured) || (action==='create' && !getSample());
+      b.disabled=busy || savingMode || (action!=='disable' && !state.configured) || (action==='create' && !getSample());
     }
     for(const el of document.querySelectorAll('[data-voice-enrollment]'))el.hidden=!!state.exists;
     drawReply();
@@ -85,10 +94,21 @@ export function setupCreatorVoice(getSample){
     if(state.enabled && !next.enabled)resetReply();
     state=next;draw();status.textContent=summary();
   }
+  modeSelect.onchange=async()=>{
+    if(savingMode || busy)return;
+    savingMode=true;const mode=modeSelect.value;modeStatus.textContent='Saving preference…';draw();
+    try{
+      const saved=await call('setReplyMode',null,{mode});
+      state.replyMode=saved.replyMode;modeStatus.textContent='Reply preference saved.';
+    }catch(e){
+      try{await load();}catch{/* Retain the last confirmed selection. */}
+      modeStatus.textContent=e.message;
+    }finally{savingMode=false;draw();}
+  };
   consent.onchange=()=>{if(!state.exists)status.textContent='';draw();};
   box.onclick=async e=>{
     const action=e.target.closest('button')?.dataset.voiceAction;
-    if(!action || busy)return;
+    if(!action || busy || savingMode)return;
     if(action==='create' && !consent.checked){
       consent.focus();status.textContent='Check “This is my voice,” then tap Save voice.';return;
     }
