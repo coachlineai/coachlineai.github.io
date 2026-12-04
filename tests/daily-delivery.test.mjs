@@ -4,7 +4,7 @@ import {stripTypeScriptTypes} from 'node:module';
 import {test} from 'node:test';
 import vm from 'node:vm';
 
-const source = ['cycle.ts','trainer.ts','index.ts'].map(name =>
+const source = ['../_shared/personality.ts','cycle.ts','trainer.ts','index.ts'].map(name =>
   readFileSync(new URL('../supabase/functions/coaching-worker/'+name,import.meta.url),'utf8')
     .replace(/^import .*;$/gm,'').replaceAll('export ','')).join('\n');
 async function check(slot,{logs=[],override=null,followup=false,date='2026-11-30',reminders=true}={}) {

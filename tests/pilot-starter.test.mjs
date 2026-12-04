@@ -5,22 +5,23 @@ import {test} from 'node:test';
 import vm from 'node:vm';
 
 const load=file=>readFileSync(new URL('../supabase/functions/coaching-worker/'+file,import.meta.url),'utf8');
-async function runStarter(saved){
+async function runStarter(saved,sex='Male',style={}){
   const indicators=[],deliveries=[],requests=[],stored=[],plans=[];
-  const client={client_key:'client',creator_id:'creator',phone:'test-recipient',first_name:'Sam',photo_consent_at:'2026-11-26',photo_saved_at:saved?new Date().toISOString():null,sex:'Male',birth_date:'1994-04-03',completed_at:'2026-11-26',coaching_processing_consent_at:'2026-11-26',coaching_paused:false,food_allergies:['Peanuts'],workout_styles:['Free weights'],session_length:'30 minutes'};
+  const client={client_key:'client',creator_id:'creator',phone:'test-recipient',first_name:'Sam',photo_consent_at:'2026-11-26',photo_saved_at:saved?new Date().toISOString():null,sex,birth_date:'1994-04-03',completed_at:'2026-11-26',coaching_processing_consent_at:'2026-11-26',coaching_paused:false,food_allergies:['Peanuts'],workout_styles:['Free weights'],session_length:'30 minutes'};
   const job={id:1,job_key:saved?'after-baseline':'starter',kind:'starter',client_id:'client',cursor_index:0,input:{}};
   const db={from(table){
     const q={
       select(){return q},is(){return q},eq(){return q},in(){return q},order(){return q},limit(){return {data:[]}},
       update(values){stored.push(values);return q},upsert(row){plans.push(row);return {data:null}},
-      single(){return {data:table==='coach_client_intake'?client:table==='coach_preview_sessions'?{phone_line:null,published_style:{}}:{id:1}}}
+      single(){return {data:table==='coach_client_intake'?client:table==='coach_preview_sessions'?{phone_line:null,published_style:style}:{id:1}}}
     };return q;
   },rpc(name){return {data:({client_baseline_step:{trainer:"Sam’s trainer",prompt:"Send a starting photo"},valid_coaching_worker:true,claim_coaching_job:[job],pilot_contact_line:'test-line',coach_has_paid_access:true,pilot_client_ready:true,issue_client_progress_link:'test-only',coaching_delivery_step:null})[name]}}};
   let handler;
   const ctx=vm.createContext({createClient:()=>db,Buffer,URL,Response,AbortSignal,console,
     Deno:{env:{get:()=>undefined},serve:fn=>handler=fn},
     fetch:async(url,opts)=>{if(url.endsWith("/send-typing-indicator")){indicators.push(JSON.parse(opts.body));throw Error("indicator unavailable");}deliveries.push(JSON.parse(opts.body));return Response.json({message_handle:'ok'})}});
-  const script=load('cycle.ts').replaceAll('export ','')+'\n'+load('trainer.ts').replaceAll('export ','')+'\n'+load('index.ts').replace(/^import .*;$/gm,'');
+  const script=['../_shared/personality.ts','cycle.ts','trainer.ts','index.ts'].map(load).join('\n')
+    .replace(/^import .*;$/gm,'').replaceAll('export ','');
   vm.runInContext(stripTypeScriptTypes(script),ctx);
   ctx.capture=async(parts)=>{requests.push(JSON.parse(parts[0].text));return {meal:'* **Monday:** Rice and beans',workout:'- **Monday:** Easy strength, 30 minutes',review:''}};
   vm.runInContext('generate=capture',ctx);
@@ -43,4 +44,14 @@ test('saved baseline releases the profile-based meal and workout walkthrough',as
   assert.match(deliveries[0].content,/all set, Sam/);assert.match(deliveries[0].content,/🍽️ First meal idea\n• Rice and beans/);
   assert.match(deliveries[0].content,/Easy strength/);assert.match(deliveries[0].content,/PLAN OK/);assert.doesNotMatch(deliveries[0].content,/starting photo|BEFORE in the caption/i);
   assert.equal(deliveries[0].content.split('progress/#access=test-only').length,2);assert.equal(stored.at(-1).state,'done');
+});
+
+test('the Hip introduction uses the onboarding answer and respects custom greetings', async () => {
+  const style = {tone:['Hip'],greetingExample:'Hey, whassup!'};
+  for (const [sex,expected] of [['Male','Whassup bro!'],['Female','Hey, whassup!'],[null,'Hey, whassup!']]) {
+    const {deliveries}=await runStarter(false,sex,style);
+    assert.ok(deliveries[0].content.startsWith(expected));
+  }
+  const {deliveries}=await runStarter(false,'Female',{tone:['Hip'],greetingExample:'Welcome to the team!'});
+  assert.ok(deliveries[0].content.startsWith('Welcome to the team!'));
 });

@@ -1,8 +1,9 @@
+import {personalities,toneList,restorePublishedStyle} from './coach-style.js';
 import {setupCreatorVoice} from './creator-voice.js?v=eleven-voice';
 import {db} from './supabase-client.js';
 import {voiceWave,startAudioEngine} from './voice-wave.js';
 const choices = {
-  tone: ['Personalities · Select any combination', 'Motivating', 'Serious', 'Funny', 'Playful roast'],
+  tone: ['Personalities · Select any combination', ...personalities],
   emoji: ['Emoji use', 'None', 'Light', 'Expressive'],
   adjust: ['When a client misses a workout', 'Ask what happened', 'Offer a shorter session', 'Reschedule']
 };
@@ -26,25 +27,28 @@ export async function initCoach(owner) {
   let objectUrl, recorder, database, saving = false;
   const save = $('#save-coach'), publish = $('#publish-coach');
   let pilot=false;
+  let draft, publishedStyle, baseline={...data};
   root.inert = true;
   try {
     database = await openStorage();
-    const saved = await new Promise((resolve,reject) => {
-      const req = database.transaction('settings').objectStore('settings').get(owner + '/draft');
+    const storage=database.transaction('settings').objectStore('settings');
+    const localRecord = key => new Promise((resolve,reject) => {
+      const req = storage.get(owner + '/' + key);
       req.onsuccess = () => resolve(req.result);
       req.onerror = () => reject(req.error);
     });
-    if (saved) {
-      Object.assign(data,saved);
-      const storedTones = Array.isArray(data.tone) ? data.tone : [data.tone];
-      data.tone = choices.tone.slice(1).filter(tone => storedTones.includes(tone));
+    const [saved, lastPublished] = await Promise.all([localRecord('draft'),localRecord('published')]);
+    draft=saved;
+    baseline={...baseline,...(saved?.publishedStyleAtSave ?? lastPublished)};
+    if (draft) {
+      Object.assign(data,draft);
+      data.tone = toneList(data.tone);
       status.textContent = 'Saved preview on this device';
     }
   } catch {
     status.textContent = 'Device storage unavailable. You can still test settings.';
     save.disabled = publish.disabled = true;
   }
-  root.inert = false;
   async function invokePreview(body) {
     const {data,error}=await db.functions.invoke('coach-preview',{body});
     if(error || data?.error) throw Error(data?.error || 'The private preview is unavailable.');
@@ -60,13 +64,16 @@ export async function initCoach(owner) {
   }
   async function initPreview() {
     const result=await invokePreview({action:'status'});
+    publishedStyle=result.publishedStyle;
+    restorePublishedStyle(data,publishedStyle,draft,baseline);
+    if (result.publishedStyle && !draft) status.textContent='Published coaching style';
     $('#coach-api-test').hidden=false;
     pilot=true;
     publish.textContent='Publish coaching style';
     displayHistory(result.history);
     if(!result.geminiConfigured) $('#coach-test-status').textContent='Gemini setup is pending.';
   }
-  initPreview().catch(()=>{});
+  await initPreview().catch(()=>{});
   $('#coach-test-form').onsubmit=async event=>{
     event.preventDefault();
     const button=event.currentTarget.querySelector('button'), input=$('#coach-test-message');
@@ -89,6 +96,7 @@ export async function initCoach(owner) {
     render();
   }
   function render() {
+    $('#hip-examples').hidden=!data.tone.includes('Hip');
     for (const button of root.querySelectorAll('[data-option]')) {
       const key = button.closest('[data-choice]').dataset.choice;
       const selected = key === 'tone' ? data.tone.includes(button.dataset.option) : button.dataset.option === data[key];
@@ -201,9 +209,11 @@ export async function initCoach(owner) {
     saving = true; root.inert = true;
     if(publishing && pilot){
       const {tone,emoji,styleNotes,greetingExample,text,adjust}=data;
-      try {await invokePreview({action:'publishStyle',style:{tone,emoji,styleNotes,greetingExample,text,adjust}});}
+      const style={tone,emoji,styleNotes,greetingExample,text,adjust};
+      try {await invokePreview({action:'publishStyle',style}); publishedStyle=style;}
       catch(e){status.textContent=e.message; saving=false; root.inert=false;return;}
     }
+    if (publishedStyle) data.publishedStyleAtSave=publishedStyle;
     const tx = database.transaction('settings','readwrite');
     tx.objectStore('settings').put(data,owner+'/draft');
     if (publishing) tx.objectStore('settings').put(data,owner+'/published');
@@ -217,5 +227,5 @@ export async function initCoach(owner) {
   save.onclick = () => persist(false);
   publish.onclick = () => persist(true);
   $('#keep-testing').onclick = () => {$('#coach-next').hidden = true; $('#coach-contact a').focus();};
-  refreshVoice(); render();
+  refreshVoice(); render(); root.inert=false;
 }

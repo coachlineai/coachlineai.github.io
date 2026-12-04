@@ -21,7 +21,7 @@ Deno.serve(async req=>{
   if(body?.action==='status') return reply({history:current.data.history,phoneLine:current.data.phone_line,publishedStyle:current.data.published_style,geminiConfigured:!!env('GEMINI_API_KEY')});
   if(body?.action==='publishStyle'){
     const source=body.style||{};
-    const style:Record<string,unknown>={tone:['Motivating','Serious','Funny','Playful roast'].filter(t=>Array.isArray(source.tone)&&source.tone.includes(t))};
+    const style:Record<string,unknown>={tone:['Motivating','Serious','Funny','Playful roast','Hip'].filter(t=>Array.isArray(source.tone)&&source.tone.includes(t))};
     for(const name of ['emoji','styleNotes','greetingExample','text','adjust']){
       if(typeof source[name]==='string') style[name]=source[name].slice(0,500);
     }

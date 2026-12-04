@@ -6,7 +6,8 @@ import vm from 'node:vm';
 
 const source=readFileSync(new URL('../supabase/functions/coach-inbound/index.ts',import.meta.url),'utf8');
 const photoSource=readFileSync(new URL('../supabase/functions/coach-inbound/photo-check.ts',import.meta.url),'utf8');
-const script=stripTypeScriptTypes((photoSource+'\n'+source).replace(/^import .*;$/gm,'').replaceAll('export ',''));
+const personality=readFileSync(new URL('../supabase/functions/_shared/personality.ts',import.meta.url),'utf8');
+const script=stripTypeScriptTypes(([personality,photoSource,source].join('\n')).replace(/^import .*;$/gm,'').replaceAll('export ',''));
 
 const sender='+12025550101', line='+12025550102';
 
