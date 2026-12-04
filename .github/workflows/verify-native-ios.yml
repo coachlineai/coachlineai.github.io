@@ -1,0 +1,66 @@
+name: Verify native voice playback
+on:
+  push:
+    branches: [qa/ios-voice-format-20261204]
+permissions:
+  contents: read
+jobs:
+  decode:
+    runs-on: macos-15
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 3
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Make synthetic voice-note fixtures
+        shell: bash
+        run: |
+          set -eu
+          git show a9e0118ef2597dfe0277511f078385062bf53164:supabase/functions/_shared/opus-caf.ts > "$RUNNER_TEMP/previous.mts"
+          node --experimental-strip-types --input-type=module - <<'JS'
+          import fs from 'node:fs';
+          import {opusCaf} from './supabase/functions/_shared/opus-caf.ts';
+          import {pathToFileURL} from 'node:url';
+          const dir=process.env.RUNNER_TEMP;
+          const {opusCaf:previous}=await import(pathToFileURL(dir+'/previous.mts'));
+          const tone=Buffer.from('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','base64');
+          for(const [name,writer] of [['old',previous],['fixed',opusCaf]])fs.writeFileSync(dir+'/'+name+'.caf',writer(tone));
+          JS
+      - name: Verify playback using Apple Core Audio
+        shell: bash
+        run: |
+          set -eu
+          cat > "$RUNNER_TEMP/Verify.swift" <<'SWIFT'
+          import AVFoundation
+          import Foundation
+          let url = URL(fileURLWithPath: CommandLine.arguments[1])
+          let file = try AVAudioFile(forReading: url, commonFormat: .pcmFormatFloat32, interleaved: false)
+          let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 96000)!
+          try file.read(into: buffer)
+          let count = Int(buffer.frameLength)
+          let duration = Double(count) / file.processingFormat.sampleRate
+          let peak = (0..<count).reduce(Float(0)) { max($0, abs(buffer.floatChannelData![0][$1])) }
+          let player = try AVAudioPlayer(contentsOf: url)
+          print("Decoded seconds:", duration, "player seconds:", player.duration, "peak:", peak)
+          guard duration > 0.9, duration < 1.1, player.duration > 0.9, player.duration < 1.1, peak > 0.03 else { exit(1) }
+          SWIFT
+          xcrun swiftc "$RUNNER_TEMP/Verify.swift" -o "$RUNNER_TEMP/mac-verify"
+          "$RUNNER_TEMP/mac-verify" "$RUNNER_TEMP/old.caf" || echo "Previous file failed Apple playback checks"
+          "$RUNNER_TEMP/mac-verify" "$RUNNER_TEMP/fixed.caf"
+      - name: Verify on an iPhone simulator
+        shell: bash
+        run: |
+          set -eu
+          udid=$(xcrun simctl list devices available -j | python3 -c 'import sys,json; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for k in reversed(sorted(d)) if ".iOS-" in k for x in d[k] if x["name"].startswith("iPhone")))')
+          xcrun simctl boot "$udid" || true
+          xcrun simctl bootstatus "$udid" -b
+          arch=$(uname -m)
+          sdk=$(xcrun --sdk iphonesimulator --show-sdk-path)
+          xcrun --sdk iphonesimulator swiftc -sdk "$sdk" -target "$arch-apple-ios17.0-simulator" "$RUNNER_TEMP/Verify.swift" -o "$RUNNER_TEMP/ios-verify"
+          codesign --force --sign - "$RUNNER_TEMP/ios-verify"
+          xcrun simctl spawn "$udid" "$RUNNER_TEMP/ios-verify" "$RUNNER_TEMP/old.caf" || echo "Previous file failed iOS playback checks"
+          xcrun simctl spawn "$udid" "$RUNNER_TEMP/ios-verify" "$RUNNER_TEMP/fixed.caf"
