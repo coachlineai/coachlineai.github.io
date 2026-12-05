@@ -8,7 +8,7 @@ import {spokenReply,voiceLinks} from '../supabase/functions/_shared/reply-speech
 const source = ['../_shared/personality.ts','cycle.ts','trainer.ts','index.ts'].map(name =>
   readFileSync(new URL('../supabase/functions/coaching-worker/'+name,import.meta.url),'utf8')
     .replace(/^import .*;$/gm,'').replaceAll('export ','')).join('\n');
-async function check(slot,{logs=[],override=null,followup=false,date='2026-11-30',reminders=true,voiceSlot=false,brokenAudio=false,mediaPayloads=[],linkStatus=200,resume=null,steps=[]}={}) {
+async function check(slot,{logs=[],override=null,followup=false,date='2026-11-30',reminders=true,voiceSlot=false,brokenAudio=false,mediaPayloads=[],linkStatus=200,resume=null,steps=[],creatorJob=null,allowed=true}={}) {
   const sent=[], updates=[];
   const client={client_key:'client',creator_id:'trainer',phone:'fixture',completed_at:'2026-11-01',
     voice_imessage:voiceSlot,coaching_processing_consent_at:'yes',photo_consent_at:'yes',photo_saved_at:'yes',routine_reminders:reminders,birth_date:'1990-01-01'};
@@ -17,7 +17,7 @@ async function check(slot,{logs=[],override=null,followup=false,date='2026-11-30
       limit(){return {data:override?[{body:override}]:[]}},update(change){updates.push(change);return q},
       single(){return {data:table==='coach_client_intake'?client:{phone_line:'fixture'}}}};
     return q;
-  },rpc(name,args){if(name==='coaching_delivery_step')steps.push(args.idx);return {data:null}}};
+  },rpc(name,args){if(name==='creator_delivery_allowed')return {data:allowed};if(name==='coaching_delivery_step')steps.push(args.idx);return {data:null}}};
   const context=vm.createContext({spokenReply,voiceLinks,selectReplyVoice:async(_db,client,owner,service,key)=>{
     assert.deepEqual([client,owner,service,key],['client','trainer','imessage','job:1:0']);return 'creator-voice';
   },prepareVoiceNote:async(_db,client,owner,voice,words)=>{
@@ -28,9 +28,9 @@ async function check(slot,{logs=[],override=null,followup=false,date='2026-11-30
   vm.runInContext(`canSend=async()=>true; progressLink=async()=>'https://example.org/progress';
     routineClock=()=>({day:'2026-11-30',weekday:'Monday',meal:'Dinner'});
     currentPlans=async()=>({meal:'Monday: Breakfast: eggs | Lunch: wrap | Snack: nuts | Dinner: beans',workout:'Monday: Rows, 3 sets'});`,context);
-  await context.process({id:1,job_key:'routine',kind:'reply',cursor_index:resume?1:0,messages:resume,attempts:0,client_id:'client',
+  await context.process(creatorJob||{id:1,job_key:'routine',kind:'reply',cursor_index:resume?1:0,messages:resume,attempts:0,client_id:'client',
     input:{routine:slot,day:date,followup,expires:new Date(Date.now()+60000).toISOString()}});
-  assert.equal(updates.at(-1).state,brokenAudio || linkStatus===429?'queued':'done');
+  assert.equal(updates.at(-1).state,!allowed?'skipped':brokenAudio || linkStatus===429?'queued':'done');
   if(linkStatus===429)return updates.find(update=>update.messages?.some(x=>x.linkOnly)).messages;
   return sent;
 }
@@ -89,4 +89,16 @@ test('goal celebrations can stand on their own and respect clean language',async
   context.outcome='';
   assert.equal((await context.messages(job,client,style))[0].body,job.input.message);
   assert.equal((await context.messages({input:{goalMilestone:true}},client,style))[0].body,'You reached the goal you set. I’m proud of you!');
+});
+
+test('creator broadcasts send native audio then the original Shopify link; takeover prevents delivery',async()=>{
+  const link='https://shop.example.com/products/rows?variant=123';
+  const job={id:1,job_key:'creator:fixture',kind:'creator_message',cursor_index:0,attempts:0,client_id:'client',
+    input:{manual:false},messages:[{kind:'coach',body:'Rows gear is here. '+link}]};
+  const payloads=[];
+  assert.deepEqual(await check('',{voiceSlot:true,creatorJob:structuredClone(job),mediaPayloads:payloads}),[undefined,link]);
+  assert.equal(payloads[0].media_url,'https://example.invalid/AudioMessage.caf');
+  assert.deepEqual(await check('',{creatorJob:structuredClone(job),allowed:false}),[]);
+  job.input.manual=true;job.messages=[{kind:'creator',body:'Here’s my reply.'}];
+  assert.deepEqual(await check('',{creatorJob:job,voiceSlot:true}),['Here’s my reply.']);
 });

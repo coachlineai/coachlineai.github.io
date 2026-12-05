@@ -161,7 +161,18 @@ async function progressLink(db:any,client:string,view:string){
 async function process(j:any){
   const update=(values:any)=>read(db.from('coaching_jobs').update(values).eq('id',j.id).eq('lease',j.lease).select('id').single());
   let sending=false,linkStep=false;
+  async function permitsReply(){
+    if(j.kind==='creator_message')return await read(db.rpc('creator_delivery_allowed',{client:j.client_id,manual:j.input.manual===true}));
+    const row=await read(db.from('coach_client_intake').select('creator_takeover').eq('client_key',j.client_id).single());
+    return !row.creator_takeover;
+  }
+  async function skipIfTakenOver(){
+    if(await permitsReply())return false;
+    await update({state:'skipped',lease:null});
+    return true;
+  }
   try{
+    if(await skipIfTakenOver())return;
     const c=await read(db.from('coach_client_intake').select(profileFields).eq('client_key',j.client_id).single());
     if((modelProfile(c).age ?? 0)<18){
       await update({state:'done',lease:null});
@@ -176,7 +187,7 @@ async function process(j:any){
         && Number(profile.target_weight_kg)===Number(j.input.targetKg);
     };
     if(j.input?.goalMilestone && !await goalStillCurrent()){await update({state:'done',lease:null});return;}
-    if(!c.photo_consent_at && !j.input?.goalMilestone && !j.job_key.startsWith('workout-reply:') && !j.input?.voiceTurn && !j.input?.linkOnly && j.job_key!=='starter' && j.job_key!=='dashboard-baseline-invite'){
+    if(j.kind!=='creator_message' && !c.photo_consent_at && !j.input?.goalMilestone && !j.job_key.startsWith('workout-reply:') && !j.input?.voiceTurn && !j.input?.linkOnly && j.job_key!=='starter' && j.job_key!=='dashboard-baseline-invite'){
       if(j.job_key==='after-baseline'){await update({state:'queued',lease:null,next_at:new Date(Date.now()+3600000)});return;}
       await update({state:'done',lease:null});
       return;
@@ -276,7 +287,7 @@ async function process(j:any){
       let content=batch[i].linkOnly?batch[i].body:formatCoachText(batch[i].body);
       if(batch[i].kind==='meal')content='🍽️ Meal plan\n\n'+content;
       if(batch[i].kind==='workout')content='💪 Workout plan\n\n'+content;
-      const speech=!batch[i].linkOnly && c.voice_imessage && batch[i].kind!=='dashboard' ? spokenReply(content,Infinity) : null;
+      const speech=!j.input?.manual && !batch[i].linkOnly && c.voice_imessage && batch[i].kind!=='dashboard' ? spokenReply(content,Infinity) : null;
       const voiceTurn=j.input?.voiceTurn;
       const eventKey=voiceTurn?'chat:'+voiceTurn:'job:'+j.id+':'+i;
       const voice=speech?await selectReplyVoice(db,c.client_key,c.creator_id,'imessage',eventKey):null;
@@ -309,6 +320,7 @@ async function process(j:any){
       const fields=note?{media_url:note}:{content:await textContent()};
       if(note && !await canSend(c,dedicated)){await update({state:'queued',lease:null,next_at:new Date(Date.now()+3600000)});return;}
       if(j.input?.goalMilestone && !await goalStillCurrent()){await update({state:'done',lease:null});return;}
+      if(await skipIfTakenOver())return;
       await update({state:'sending'});
       sending=true;
       const response=await send(fields);
@@ -317,7 +329,7 @@ async function process(j:any){
       }
       if(response.status===429){sending=false;throw Error('Rate limit');}
       if(!response.ok || !(await response.json()).message_handle)throw Error('Unconfirmed delivery');
-      if(batch[i].linkOnly)await update({cursor_index:i+1,state:'working'});
+      if(batch[i].linkOnly && j.kind!=='creator_message')await update({cursor_index:i+1,state:'working'});
       else await read(db.rpc('coaching_delivery_step',{job:j.id,token:j.lease,idx:i,ty:batch[i].kind,msg:batch[i].body}));
       sending=false;
     }
@@ -345,7 +357,19 @@ Deno.serve(async req=>{
   try{
     if(!await read(db.rpc('valid_coaching_worker',{token})))return new Response(null,{status:401});
     const [j]=await read(db.rpc('claim_coaching_job'));
-    if(j)await process(j);
+    if(j){
+      await process(j);
+      // Drain a few more jobs during a broadcast. Leases preserve per-client ordering.
+      if(j.kind==='creator_message'){
+        const until=Date.now()+20000;
+        for(let count=0;count<8 && Date.now()<until;count++){
+          const [next]=await read(db.rpc('claim_coaching_job'));
+          if(!next)break;
+          await process(next);
+          if(next.kind!=='creator_message')break;
+        }
+      }
+    }
     return new Response(null,{status:204});
   }catch{return new Response(null,{status:503});}
 });

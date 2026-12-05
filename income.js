@@ -216,7 +216,10 @@ export function initIncome() {
   return (data,status) => {
     live=data;connection=status;
     const home=document.querySelector('.metrics [data-open="Income"]');
-    home.querySelector('strong').textContent=data.state==='error' ? '—' : money(data.total || 0);
+    const platform=data.platformSales===true;
+    $('income-metric-label').textContent=platform?'Client payments':'Earnings';
+    const receipts=(data.payments||[]).reduce((sum,row)=>sum+row.paid-row.refunded,0);
+    home.querySelector('strong').textContent=data.state==='error' ? '—' : money(platform?receipts:data.total || 0);
     home.querySelector('small').textContent=status;
 
     if (!sample) { $('income-status').textContent=status;overview();activity(); }

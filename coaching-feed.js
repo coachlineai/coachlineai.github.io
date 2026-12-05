@@ -25,7 +25,6 @@ export async function updateCoachingCounts(){
   badge.parentElement.setAttribute('aria-label',data.unread?'Clients, '+data.unread+' with new activity':'Clients');
   const launch=await db.rpc('creator_launch_counts');
   if(!launch.error && launch.data){
-    document.querySelector('#waiting').textContent=launch.data.waiting;
     const signups=launch.data.signups;
     document.querySelector('#pilot-joined').textContent=signups+(signups===1?' registration':' registrations');
   }

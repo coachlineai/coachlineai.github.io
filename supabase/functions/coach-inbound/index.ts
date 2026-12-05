@@ -201,10 +201,15 @@ async function setupReply(stage:string,intent:string,first:boolean){
 }
 
 async function handleInbound(req: Request, acknowledge: (number: string, line: string, service: unknown) => Promise<void>, beforeReply: () => Promise<void>) {
+  let takeoverClient:string|null=null;
   let beginPaidTyping: (() => Promise<void>) | undefined;
   async function sendCoachMessages(number: string, line: string, answer: string, demo: string, photo = '') {
     await beginPaidTyping?.();
     await beforeReply();
+    if(takeoverClient){
+      const current=await db.from('coach_client_intake').select('creator_takeover').eq('client_key',takeoverClient).single();
+      if(current.error||current.data.creator_takeover)throw Error('Conversation is under creator control');
+    }
     return deliverCoachMessages(number, line, answer, demo, photo);
   }
   if (req.method !== 'POST') return new Response(null, {status:405});
@@ -271,6 +276,13 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
     return updated.error ? new Response(null,{status:503}) : done();
   }
   if (/^help$/i.test(caption)) return done();
+  const control=await db.from('coach_client_intake').select('client_key,creator_takeover,coaching_paused').eq('creator_id',pilot.creator_id).eq('phone',sender).maybeSingle();
+  if(control.error)return new Response(null,{status:503});
+  takeoverClient=control.data?.client_key || null;
+  if(control.data?.creator_takeover){
+    if(!control.data.coaching_paused)await activity(db,control.data.client_key,'manual-in:'+m.message_handle,'client',caption || 'Received an attachment');
+    return done();
+  }
   const referral=caption.match(/^Start coaching with ([a-z0-9][a-z0-9-]{2,59}) \[ref ([a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12})\]$/i);
   const {data:intake,error:intakeError} = await db.rpc('attributed_client_message_gate',{
     owner_id:pilot.creator_id, sender, handle:m.message_handle,page_slug:referral?.[1].toLowerCase()||null,

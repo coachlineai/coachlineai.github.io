@@ -45,7 +45,8 @@ Deno.serve(async req=>{
     } catch{return reply({error:'Sendblue is unavailable.'});}
   }
   const message=body?.message?.trim?.();
-  if(body?.action!=='chat'||!message||message.length>1000) return reply({error:'Enter up to 1,000 characters.'},400);
+  const drafting=body?.action==='draft-broadcast';
+  if((!drafting && body?.action!=='chat')||!message||message.length>1000) return reply({error:'Enter up to 1,000 characters.'},400);
   const key=env('GEMINI_API_KEY');
   if(!key) return reply({error:'Gemini setup is pending.'});
   const id=crypto.randomUUID();
@@ -60,17 +61,18 @@ Deno.serve(async req=>{
     ]);
     const asVoice=voice.data?.enabled && !pref.error && (pref.data?.reply_mode==='voice_only' || data.last_preview_format!=='voice');
     const turn={role:'user',parts:[{text:message}]};
-    const history=[...data.history.slice(-14),turn];
+    const history=drafting?[{role:'user',parts:[{text:'Previous draft: '+String(body.previous||'').slice(0,1500)+'\nRequest: '+message}]}]:[...data.history.slice(-14),turn];
     const style=data.published_style??body.style??{};
     const model=env('GEMINI_MODEL')||'gemini-3.1-flash-lite';
     const res=await fetch('https://generativelanguage.googleapis.com/v1beta/models/'+encodeURIComponent(model)+':generateContent',{
       method:'POST',headers:{'x-goog-api-key':key,'Content-Type':'application/json'},signal:AbortSignal.timeout(25000),
-      body:JSON.stringify({contents:history,systemInstruction:{parts:[{text:trainerInstructions(style)+(asVoice?' This reply will be spoken. Use conversational sentences.':'')}]},generationConfig:{maxOutputTokens:512}})
+      body:JSON.stringify({contents:history,systemInstruction:{parts:[{text:drafting?'Draft a short announcement for paying coaching clients from their trainer, based only on the request and prior draft in the user message. Return only the message to recipients. Speak naturally, under 55 words. Never invent discounts, product claims, URLs, or delivery status. The app attaches the exact links separately. Trainer tone: '+JSON.stringify(style?.tone||[]):trainerInstructions(style)+(asVoice?' This reply will be spoken. Use conversational sentences.':'')}]},generationConfig:{maxOutputTokens:512}})
     });
     if(!res.ok) return reply({error:res.status===429?'Gemini quota reached. Try again later.':'Gemini rejected the request. Check the key and model.'});
     const payload=await res.json();
     const answer=payload.candidates?.[0]?.content?.parts?.filter((p:{thought?:boolean})=>!p.thought).map((p:{text?:string})=>p.text||'').join('').trim();
     if(!answer) return reply({error:'Gemini returned no reply. Try another test message.'});
+    if(drafting)return reply({draft:spokenReply(answer,Infinity).script});
     history.push({role:'model',parts:[{text:answer}]});
     const replyFormat=asVoice && spokenReply(answer).script?'voice':'text';
     const saved=await db.from('coach_preview_sessions').update({history,attempt:null,last_preview_format:replyFormat}).eq('creator_id',user.id).eq('attempt',id).select('creator_id').single();
