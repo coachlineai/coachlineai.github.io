@@ -67,38 +67,84 @@ async function inbox(token){
   }else if(detail.manual)pane.append(el('p','Sending is available for verified, opted-in paying clients.'));
   pane.append(status);
 }
+let voiceEnabled=false, audience=0, busy=false, asset=null, fileUrl='',audioUrl='';
+function clearAudio(){
+  const audio=by('broadcast-audio');audio.pause();audio.removeAttribute('src');audio.hidden=true;
+  if(audioUrl)URL.revokeObjectURL(audioUrl);audioUrl='';
+}
+function controls(){
+  by('send-broadcast').disabled=busy || !audience || !draftId;
+  by('listen-note').hidden=!voiceEnabled;
+  for(const id of ['listen-note','broadcast-file','instruction','draft','create-draft'])by(id).disabled=busy;
+}
+async function invoke(name,body){
+  const {data,error}=await db.functions.invoke(name,{body});
+  if(error){const detail=await error.context?.json?.().catch(()=>null);throw Error(detail?.error||error.message);}
+  if(data?.error)throw Error(data.error);
+  return data;
+}
+by('broadcast-file').onchange=()=>{
+  const file=by('broadcast-file').files[0];
+  asset=null;draftId='';draftLinks=[];clearAudio();by('broadcast-preview').hidden=true;
+  const preview=by('file-preview');preview.replaceChildren();if(fileUrl)URL.revokeObjectURL(fileUrl);
+  by('draft-status').textContent='';controls();
+  if(!file)return;
+  if(file.size>10*1024*1024){by('broadcast-file').value='';by('draft-status').textContent='Choose a file up to 10 MB.';return;}
+  const video=file.type.startsWith('video/')||/\.(mov|mp4)$/i.test(file.name);
+  const element=el(video?'video':'img');element.style.cssText='max-width:100%;max-height:220px';
+  if(video)element.controls=true;else element.alt='Selected broadcast photo';
+  fileUrl=URL.createObjectURL(file);element.src=fileUrl;preview.append(element);
+};
+by('draft').oninput=clearAudio;
 async function chat(token){
-  const [count,history]=await Promise.all([rpc('creator_send_count'),rpc('creator_send_history')]);
+  const [count,history,voice]=await Promise.all([rpc('creator_send_count'),rpc('creator_send_history'),rpc('creator_voice_audience')]);
   if(token!==epoch)return;
-  by('audience').textContent=count+' eligible paying clients. Conversations you’ve taken over are excluded.';
-  by('send-broadcast').disabled=!count || !draftId;
+  voiceEnabled=voice.voiceEnabled;audience=voiceEnabled?voice.count:count;
+  by('audience').textContent=audience+(voiceEnabled?' eligible iMessage clients will receive your voice note. Links follow as text.':' eligible paying clients.');controls();
   const list=by('sent-history');list.replaceChildren();
   for(const h of history)list.append(card(h.client?'Direct reply':'Broadcast',h.message+'\n'+h.sent+' sent · '+(h.total-h.sent-h.review-h.skipped)+' pending · '+h.review+' need review · '+h.skipped+' skipped',h.created_at));
   if(!history.length)list.append(el('p','No messages sent from this dashboard yet.'));
 }
 by('broadcast-form').onsubmit=async event=>{
   event.preventDefault();const instruction=by('instruction').value.trim();
-  if(!instruction)return;
-  const submit=event.target.querySelector('button');submit.disabled=true;
-  by('draft-status').textContent='Drafting…';by('send-broadcast').disabled=true;
+  const file=by('broadcast-file').files[0];
+  if(busy || (!instruction && !file))return;
+  busy=true;controls();clearAudio();by('draft-status').textContent='Drafting…';
   try{
     const previous=by('broadcast-preview').hidden?'':by('draft').value;
-    const {data,error}=await db.functions.invoke('coach-preview',{body:{action:'draft-broadcast',message:instruction,previous}});
-    if(error||!data?.draft)throw Error(data?.error||'Could not draft the announcement.');
-    const links=instruction.match(/https?:\/\/[^\s<>]+/gi)||[];
-    draftLinks=links.length?links.map(x=>x.replace(/[.,!?]+$/,'')):draftLinks;
-    by('draft').value=[data.draft,...draftLinks].join('\n');draftId=crypto.randomUUID();draftValue=by('draft').value;
-    by('broadcast-preview').hidden=false;by('draft-status').textContent='Review the draft, or ask for a change.';by('instruction').value='';await chat(epoch);
-  }catch(err){by('draft-status').textContent=err.message;}finally{submit.disabled=false;}
+    let data;
+    if(file){
+      const form=new FormData();
+      const ext=file.name.split('.').pop().toLowerCase();
+      const mime={jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',mp4:'video/mp4',mov:'video/quicktime'}[ext];
+      form.append('file',file.type?file:new Blob([file],{type:mime}),file.name);
+      form.append('instruction',[instruction,previous && 'Previous draft: '+previous].filter(Boolean).join('\n'));
+      data=await invoke('creator-media',form);
+    }else data=await invoke('coach-preview',{action:'draft-broadcast',message:instruction,previous});
+    if(!data?.draft)throw Error('Could not draft the announcement.');
+    const urls=instruction.match(/(?:https?:\/\/|www\.)[^\s<>]+/gi)||[];
+    if(urls.length)draftLinks=[...new Set(urls.map(x=>x.replace(/[.,!?]+$/,'')))];
+    asset=data.asset||null;by('draft').value=[data.draft,...draftLinks].join('\n');draftId=crypto.randomUUID();draftValue=by('draft').value;
+    by('broadcast-preview').hidden=false;by('draft-status').textContent='Review your announcement.';by('instruction').value='';await chat(epoch);
+  }catch(err){by('draft-status').textContent=err.message;}finally{busy=false;controls();}
 };
-by('send-broadcast').onclick=async event=>{
-  const send=event.currentTarget,message=by('draft').value.trim();if(!draftId||!message)return;
-  if(message!==draftValue){draftId=crypto.randomUUID();draftValue=message;}
-  send.disabled=true;
+by('listen-note').onclick=async()=>{
+  if(busy)return;busy=true;controls();clearAudio();
   try{
-    const count=await rpc('creator_queue_message',{request:draftId,message});
-    by('draft-status').textContent='Queued for '+count+' clients.';draftId='';draftLinks=[];by('broadcast-preview').hidden=true;await chat(epoch);
-  }catch(err){by('draft-status').textContent=err.message;send.disabled=false;}
+    const blob=await invoke('creator-media',{action:'listen',message:by('draft').value});
+    audioUrl=URL.createObjectURL(new Blob([blob],{type:'audio/mpeg'}));
+    const player=by('broadcast-audio');player.src=audioUrl;player.hidden=false;await player.play().catch(()=>{});
+  }catch(err){by('draft-status').textContent=err.message;}finally{busy=false;controls();}
+};
+by('send-broadcast').onclick=async()=>{
+  const message=by('draft').value.trim();if(busy||!draftId||!message)return;
+  if(message!==draftValue){draftId=crypto.randomUUID();draftValue=message;}
+  busy=true;controls();
+  try{
+    const count=asset||voiceEnabled?(await invoke('creator-media',{action:'send',request:draftId,asset,message})).count:await rpc('creator_queue_message',{request:draftId,message});
+    by('broadcast-file').value='';by('broadcast-file').onchange();
+    by('draft-status').textContent='Queued for '+count+' clients.';await chat(epoch);
+  }catch(err){by('draft-status').textContent=err.message;}finally{busy=false;controls();}
 };
 export function openHub(next){
   view=next;const token=++epoch;

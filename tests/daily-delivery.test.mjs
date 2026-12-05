@@ -17,7 +17,7 @@ async function check(slot,{logs=[],override=null,followup=false,date='2026-11-30
       limit(){return {data:override?[{body:override}]:[]}},update(change){updates.push(change);return q},
       single(){return {data:table==='coach_client_intake'?client:{phone_line:'fixture'}}}};
     return q;
-  },rpc(name,args){if(name==='creator_delivery_allowed')return {data:allowed};if(name==='coaching_delivery_step')steps.push(args.idx);return {data:null}}};
+  },rpc(name,args){if(name==='client_elevenlabs_voice')return {data:'creator-voice'};if(name==='creator_delivery_allowed')return {data:allowed};if(name==='coaching_delivery_step')steps.push(args.idx);return {data:null}}};
   const context=vm.createContext({spokenReply,voiceLinks,selectReplyVoice:async(_db,client,owner,service,key)=>{
     assert.deepEqual([client,owner,service,key],['client','trainer','imessage','job:1:0']);return 'creator-voice';
   },prepareVoiceNote:async(_db,client,owner,voice,words)=>{
@@ -102,3 +102,22 @@ test('creator broadcasts send native audio then the original Shopify link; takeo
   job.input.manual=true;job.messages=[{kind:'creator',body:'Here’s my reply.'}];
   assert.deepEqual(await check('',{creatorJob:job,voiceSlot:true}),['Here’s my reply.']);
 });
+
+for(const attachment of [null,'product.jpg','demo.mp4']){
+  test('approved broadcast with '+(attachment||'no attachment')+' delivers native files and separate links in order',async()=>{
+    const note='https://example.invalid/AudioMessage.caf';
+    const links='https://youtube.com/watch?v=test\nhttps://store.example/products/drink?variant=33';
+    const media=attachment?'https://example.invalid/'+attachment:null;
+    const messages=[...(media?[{kind:'coach',hostedMedia:media,body:'Product'}]:[]),
+      {kind:'coach',hostedMedia:note,body:'My new drink is here.'},{kind:'coach',linkOnly:true,body:links}];
+    const job={id:1,job_key:'creator:sample',kind:'creator_message',cursor_index:0,attempts:0,client_id:'client',
+      input:{manual:false,broadcastOwner:'trainer',broadcastVoice:'creator-voice'},messages};
+    const expected=[media,note,links].filter(Boolean);
+    for(const cursor of [0,1]){
+      const payloads=[];await check('',{voiceSlot:true,creatorJob:{...job,cursor_index:cursor},mediaPayloads:payloads});
+      assert.deepEqual(payloads.map(p=>p.media_url||p.content),expected.slice(cursor));
+      for(const p of payloads)assert.ok(!p.media_url||!p.content);
+    }
+    assert.deepEqual(await check('',{creatorJob:job,allowed:false}),[]);
+  });
+}

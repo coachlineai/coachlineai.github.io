@@ -6,7 +6,7 @@ import {createClient} from 'npm:@supabase/supabase-js@2.49.8';
 import {activity,currentPlans,routineClock,generate,modelProfile,profileFields,photoPermissionLink,read} from './cycle.ts';
 import {formatCoachText,trainerInstructions} from './trainer.ts';
 
-type Message={kind:string,body:string,saveOnly?:boolean,withDashboard?:boolean,linkOnly?:boolean,linksPrepared?:boolean};
+type Message={kind:string,body:string,saveOnly?:boolean,withDashboard?:boolean,linkOnly?:boolean,hostedMedia?:string,linksPrepared?:boolean};
 const say=(kind:string,body:string):Message=>({kind,body});
 const db=createClient(Deno.env.get('SUPABASE_URL')!,Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
 const textField={type:'STRING'};
@@ -162,7 +162,11 @@ async function process(j:any){
   const update=(values:any)=>read(db.from('coaching_jobs').update(values).eq('id',j.id).eq('lease',j.lease).select('id').single());
   let sending=false,linkStep=false;
   async function permitsReply(){
-    if(j.kind==='creator_message')return await read(db.rpc('creator_delivery_allowed',{client:j.client_id,manual:j.input.manual===true}));
+    if(j.kind==='creator_message'){
+      if(!await read(db.rpc('creator_delivery_allowed',{client:j.client_id,manual:j.input.manual===true})))return false;
+      if(j.input.broadcastVoice)return j.input.broadcastVoice===await read(db.rpc('client_elevenlabs_voice',{client:j.client_id,owner_id:j.input.broadcastOwner}));
+      return true;
+    }
     const row=await read(db.from('coach_client_intake').select('creator_takeover').eq('client_key',j.client_id).single());
     return !row.creator_takeover;
   }
@@ -287,7 +291,7 @@ async function process(j:any){
       let content=batch[i].linkOnly?batch[i].body:formatCoachText(batch[i].body);
       if(batch[i].kind==='meal')content='🍽️ Meal plan\n\n'+content;
       if(batch[i].kind==='workout')content='💪 Workout plan\n\n'+content;
-      const speech=!j.input?.manual && !batch[i].linkOnly && c.voice_imessage && batch[i].kind!=='dashboard' ? spokenReply(content,Infinity) : null;
+      const speech=!batch[i].hostedMedia && !j.input?.manual && !batch[i].linkOnly && c.voice_imessage && batch[i].kind!=='dashboard' ? spokenReply(content,Infinity) : null;
       const voiceTurn=j.input?.voiceTurn;
       const eventKey=voiceTurn?'chat:'+voiceTurn:'job:'+j.id+':'+i;
       const voice=speech?await selectReplyVoice(db,c.client_key,c.creator_id,'imessage',eventKey):null;
@@ -317,14 +321,14 @@ async function process(j:any){
           await update({messages:batch});
         }
       }
-      const fields=note?{media_url:note}:{content:await textContent()};
+      const fields=batch[i].hostedMedia?{media_url:batch[i].hostedMedia}:note?{media_url:note}:{content:await textContent()};
       if(note && !await canSend(c,dedicated)){await update({state:'queued',lease:null,next_at:new Date(Date.now()+3600000)});return;}
       if(j.input?.goalMilestone && !await goalStillCurrent()){await update({state:'done',lease:null});return;}
       if(await skipIfTakenOver())return;
       await update({state:'sending'});
       sending=true;
       const response=await send(fields);
-      if((note || batch[i].linkOnly) && response.status>=400 && response.status<500 && response.status!==408){
+      if((note || batch[i].hostedMedia || batch[i].linkOnly) && response.status>=400 && response.status<500 && response.status!==408){
         sending=false;throw Error('Audio send declined');
       }
       if(response.status===429){sending=false;throw Error('Rate limit');}
