@@ -46,7 +46,12 @@ export function coachingNutrition(row) {
   const age = Number(at.slice(0,4))-Number(row.birth_date.slice(0,4))-Number(at.slice(5)<row.birth_date.slice(5));
   const profile = {age,weightKg:row.weight_kg,heightCm:row.height_cm,sex:row.sex,workouts:row.workouts,
     goal:row.coaching_goal,losing:row.coaching_goal==='Lose weight'};
+  return dailyTargets(profile,row.weekly_pace_lb);
+}
+
+export function dailyTargets(profile,pace=profile?.pace){
+  if(!profile)return null;
   const model=nutritionEstimate(profile);
-  const kcal=model.intakeAt(row.weekly_pace_lb || 0);
+  const kcal=model.intakeAt(pace || 0);
   return model.canShowIntake(kcal) ? {dailyKcal:kcal,macroGrams:macroTargets(profile,kcal)} : null;
 }

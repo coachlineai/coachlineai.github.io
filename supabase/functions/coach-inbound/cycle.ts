@@ -89,7 +89,7 @@ export async function captureCycle(db:Database,c:any,text:string,media:string,ha
     const word=(mealDone[1]||mealDone[2]).toLowerCase(), slot=word[0].toUpperCase()+word.slice(1);
     const day=routineClock(c.routine_zone)?.day;
     await activity(db,id,day?'task:'+day+':'+slot:'meal-done:'+handle,'meal_done',slot,{workout_date:day||null});
-    await job(db,id,'reply:'+handle,'reply',{message:slot+' checked off. To log nutrition too, send a photo captioned LOG MEAL.'});
+    await job(db,id,'reply:'+handle,'reply',{message:slot+' checked off.'+(c.photo_consent_at?' Send a photo of your '+slot.toLowerCase()+' so I can estimate its calories and macros.':' You can add nutrition on your dashboard.')});
     return true;
   }
   const latest=async(kinds:string[])=>(await read(db.from('client_activity').select('kind,created_at,id').eq('client_id',id).in('kind',kinds).order('id',{ascending:false}).limit(1)))[0];
@@ -125,7 +125,7 @@ export async function captureCycle(db:Database,c:any,text:string,media:string,ha
     const match=states.find(([,pattern])=>pattern.test(text));
     if(match)await activity(db,id,'status:'+handle,'client_status',match[0]);
   }
-  if(!media && /\b(change|adjust|revise|swap|replace|switch)\b/i.test(text) && /\b(meals?|workouts?|routine|meal prep|training plan)\b/i.test(text)){
+  if(c.photo_saved_at && !media && /\b(change|adjust|revise|swap|replace|switch)\b/i.test(text) && /\b(meals?|workouts?|routine|meal prep|training plan)\b/i.test(text)){
     await activity(db,id,'in:'+handle,'checkin_note',text);
     await job(db,id,'revise:'+handle,'revise',{note:text});return true;
   }

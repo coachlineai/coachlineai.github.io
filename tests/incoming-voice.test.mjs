@@ -1,3 +1,4 @@
+import {startingPhotoReminder,planReminder,mealPhotoSlot} from '../supabase/functions/_shared/follow-through.ts';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {stripTypeScriptTypes} from 'node:module';
@@ -6,7 +7,7 @@ import vm from 'node:vm';
 import {spokenReply,voiceLinks} from '../supabase/functions/_shared/reply-speech.ts';
 import {unpackCaf} from '../supabase/functions/coach-inbound/audio-caf.ts';
 import {isVoiceAttachment,readVoiceAttachment} from '../supabase/functions/coach-inbound/incoming-voice.ts';
-import {captureCycle,consentCopy,read,modelProfile} from '../supabase/functions/coach-inbound/cycle.ts';
+import {activity,captureCycle,consentCopy,read,modelProfile} from '../supabase/functions/coach-inbound/cycle.ts';
 
 const nativeAudio=Buffer.from('Y2FmZgABAABkZXNjAAAAAAAAACBA53AAAAAAAG9wdXMAAAAAAAAAAAAAA8AAAAABAAAAAGRhdGEAAAAAAAAAEwAAAAD4//74//74//74//74//5wYWt0AAAAAAAAAB0AAAAAAAAABQAAAAAAAA8AAAABOAAAAogDAwMDAw==','base64');
 const storage='https://storage.googleapis.com/inbound-file-store/';
@@ -32,39 +33,39 @@ const source=readFileSync(new URL('../supabase/functions/coach-inbound/index.ts'
 const script=stripTypeScriptTypes(source.replace(/^import .*;$/gm,''));
 const question='How many sets of squats should I do today?';
 const sender='+12025550104',line='+12025550105',reply='Start with the two sets on your plan.';
-async function incoming({words=question,content='',eligible=true,consent=true,age=30,paused=false,voice=false,brokenAudio=false,sendStatus=200,linkStatus=200,answer=reply,duplicate=false}={}){
+async function incoming({words=question,content='',eligible=true,consent=true,age=30,paused=false,voice=false,brokenAudio=false,sendStatus=200,linkStatus=200,answer=reply,duplicate=false,baseline=false,goal='Maintain',attached=clip,menu=false,lastAnswer='',food=false}={}){
   const updates=[],sent=[],captures=[],history=[],writes=[];
   const profile={client_key:'client',creator_id:'owner',birth_date:(2026-age)+'-01-01',coaching_paused:paused,
-    voice_imessage:true,coaching_processing_consent_at:consent?'yes':null,photo_consent_at:null,photo_saved_at:null};
+    voice_imessage:true,coaching_processing_consent_at:consent?'yes':null,photo_consent_at:(baseline||menu)?'yes':null,photo_consent_version:(baseline||menu)?'progress-photos-v2':null,photo_saved_at:menu?'yes':null,coaching_goal:goal,routine_zone:menu?'UTC':null};
   let downloads=0,transcriptions=0,speech='';
   const db={
     from(table){
-      const q={select(){return q},eq(){return q},in(){return q},order(){return q},limit(){return q},
+      const q={select(){return q},eq(){return q},in(){return q},order(){return q},limit(){return q},gte(){return q},or(){return q},
         update(values){updates.push(values);return q},upsert(values){writes.push([table,values]);return q},
         single(){return Promise.resolve({data:table==='coach_client_intake'?profile:{handle:'msg'}})},
         maybeSingle(){return Promise.resolve({data:{creator_id:'owner',phone_line:line,published_style:{}}})},
-        then(ok,fail){return Promise.resolve({data:[]}).then(ok,fail)}
+        then(ok,fail){return Promise.resolve({data:table==='coach_phone_turns' && lastAnswer?[{question:'Earlier',answer:lastAnswer,received_at:new Date().toISOString()}]:[]}).then(ok,fail)}
       };return q;
     },
     rpc(name,args){
       if(name==='record_workout_checkin'){writes.push(['client_activity',{kind:args.entry_kind,body:args.summary}]);return Promise.resolve({data:args.training_day});}
       const answers={client_message_owner:'owner',pilot_client_ready:true,coach_has_paid_access:eligible,
-        attributed_client_message_gate:{stage:'coach',ready:true,age},client_baseline_step:null,
+        attributed_client_message_gate:{stage:'coach',ready:true,age},client_baseline_step:baseline?{introduced:true}:null,coach_photo_set:{key:'starting',missing:['back','side']},claim_client_phone_turn:'claimed',
         claim_client_chat_turn:duplicate?'duplicate':eligible?'claimed':'unpaid',issue_client_progress_link:'test'};
       assert.ok(Object.hasOwn(answers,name),'unexpected RPC '+name);
       return Promise.resolve({data:answers[name]});
     }
   };
   const ctx=vm.createContext({Buffer,Response,AbortSignal,URL,console,setTimeout,clearTimeout,
-    Deno:{serve(){},env:{get(){return undefined}}},createClient:()=>db,modelProfile:()=>({age}),read,consentCopy,profileFields:'*',
+    startingPhotoReminder,planReminder,mealPhotoSlot,Deno:{serve(){},env:{get(){return undefined}}},createClient:()=>db,modelProfile:()=>({age}),activity,read,consentCopy,profileFields:'*',
     photoCaption:()=>null,modelRequest:async(_url,opts)=>{
       history.push(JSON.parse(opts.body).contents.at(-1).parts);
       return Response.json({candidates:[{content:{parts:[{text:answer}]}}]});
     },
     isVoiceAttachment,readVoiceAttachment:async()=>{downloads++;return {inlineData:{mimeType:'audio/ogg',data:'test'}}},
-    generate:async parts=>{assert.equal(parts[0].inlineData.mimeType,'audio/ogg');transcriptions++;return {transcript:words}},
+    generate:async parts=>{if(food && parts[0].inlineData?.mimeType==='image/jpeg')return {identified:true,name:'Eggs',kcal:180,protein:14,carbs:2,fat:12};assert.equal(parts[0].inlineData.mimeType,'audio/ogg');transcriptions++;return {transcript:words}},
     captureCycle:async(...args)=>{captures.push(args[2]);return captureCycle(...args)},
-    routineClock:()=>null,dailyAccountability:()=>null,currentPlans:async()=>({}),trainerInstructions:()=>'',visualInstructions:()=>'',
+    routineClock:()=>menu?{weekday:'Monday',day:'2026-12-07',meal:'Breakfast'}:null,dailyAccountability:()=>menu?{date:'2026-12-07',mealPeriod:'Breakfast',loggedMeals:[],scheduledWorkout:'Squats',workoutLogged:false}:null,currentPlans:async()=>menu?{meal:'Monday: Breakfast: eggs | Lunch: rice',workout:'Monday: Squats'}:{},trainerInstructions:()=>'',visualInstructions:()=>'',
     mealVisualReply:text=>({text,photo:''}),formatCoachText:text=>text,spokenReply,voiceLinks,
     selectReplyVoice:async()=>voice?'trainer-voice':null,prepareVoiceNote:async(_db,_client,_creator,id,text)=>{
       assert.equal(id,'trainer-voice');speech=text;return brokenAudio?null:'https://example.org/AudioMessage.caf';
@@ -72,8 +73,9 @@ async function incoming({words=question,content='',eligible=true,consent=true,ag
     fetch:async(_url,options)=>{sent.push(JSON.parse(options.body));return Response.json({message_handle:'sent'},{status:sent.length===2?linkStatus:sendStatus})}
   });
   vm.runInContext(script,ctx);
+  if(food)vm.runInContext("loadPhoto=async()=>({inlineData:{mimeType:'image/jpeg',data:'YWJj'}})",ctx);
   const req=new Request('https://example.org/webhook',{method:'POST',headers:{'sb-signing-secret':'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'},
-    body:JSON.stringify({is_outbound:false,from_number:sender,to_number:line,content,media_url:clip,message_handle:'msg',service:'iMessage'})});
+    body:JSON.stringify({is_outbound:false,from_number:sender,to_number:line,content,media_url:attached,message_handle:'msg',service:'iMessage'})});
   const response=await ctx.handleInbound(req,async()=>{},async()=>{});
   assert.equal(response.status,204);
   return {downloads,transcriptions,updates,sent,captures,history,writes,speech};
@@ -154,4 +156,32 @@ test('native voice precedes separate links and a declined link queues only the l
     }
     assert.equal(r.updates.at(-1).state,'accepted');
   }
+});
+
+test('a baseline question is answered first and the remaining views match the onboarding goal in text and voice',async()=>{
+  for(const [goal,purpose] of [['Lose weight','losing weight'],['Gain weight','gaining weight'],['Maintain','maintaining your weight']]){
+    for(const voice of [true,false]){
+      const r=await incoming({baseline:true,goal,voice});
+      const answer=voice?r.speech:r.sent[0].content;
+      assert.ok(answer.startsWith(reply));
+      assert.match(answer,/back and side starting photos/);
+      assert.ok(answer.includes(purpose));
+      assert.doesNotMatch(answer,/front|breakfast/);
+    }
+  }
+});
+test('after both plans, the selected follow-up stays in the voice note and urgent answers omit it',async()=>{
+  const training=await incoming({menu:true,voice:true});
+  assert.match(training.speech,/workout photo and your actual sets and reps/);
+  assert.match(training.speech,/If you use a tracker/);
+  const food=await incoming({words:'What can I eat with eggs?',menu:true,voice:true});
+  assert.match(food.speech,/did you have breakfast yet/);
+  const urgent=await incoming({menu:true,voice:true,answer:'Stop training and get help. [[NO_CHECKIN]]'});
+  assert.equal(urgent.speech,'Stop training and get help.');
+});
+test('an uncaptioned requested meal photo logs the requested slot and replies using the creator format',async()=>{
+  const r=await incoming({menu:true,food:true,voice:true,attached:storage+'food.jpg',lastAnswer:'Send a photo of your lunch so I can estimate its calories and macros.'});
+  const logs=r.writes.filter(([table,row])=>table==='client_activity' && row.kind==='meal_log');
+  assert.equal(logs.length,1);assert.equal(logs[0][1].meal_nutrients.slot,'Lunch');
+  assert.equal(logs[0][1].kcal,180);assert.match(r.speech,/Logged Eggs/);
 });

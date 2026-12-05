@@ -1,3 +1,4 @@
+import {startingPhotoReminder} from '../supabase/functions/_shared/follow-through.ts';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {stripTypeScriptTypes} from 'node:module';
@@ -33,7 +34,7 @@ async function greeting({service='iMessage',stage='onboarding',failIndicators=fa
         attributed_client_message_gate:{stage,age:baseline?30:undefined,ready:true,first:true,invite:'example'}}[name]};
     }
   };
-  const ctx=vm.createContext({crypto,isVoiceAttachment,captureCycle:async()=>false,activity:async()=>{},read:async r=>{const result=await r;if(result.error)throw Error();return result.data},profileFields:'*',modelProfile:()=>({age}),photoPermissionLink:async()=> 'Review photo permission in your onboarding link.',generate:async parts=>parts[0].inlineData?{view:detected,reason:detected==='invalid'?'framing':'ok',facing:'left'}:({message:'Gemini '+JSON.parse(parts[0].text).intent}),createClient:()=>db,Buffer,Response,AbortSignal,console:{warn(){},info(){}},
+  const ctx=vm.createContext({crypto,isVoiceAttachment,selectReplyVoice:async()=>null,startingPhotoReminder,captureCycle:async()=>false,activity:async()=>{},read:async r=>{const result=await r;if(result.error)throw Error();return result.data},profileFields:'*',modelProfile:()=>({age}),photoPermissionLink:async()=> 'Review photo permission in your onboarding link.',generate:async parts=>parts[0].inlineData?{view:detected,reason:detected==='invalid'?'framing':'ok',facing:'left'}:({message:'Gemini '+JSON.parse(parts[0].text).intent}),createClient:()=>db,Buffer,Response,AbortSignal,console:{warn(){},info(){}},
     performance:{now:()=>clock},setTimeout:(fn,ms)=>{calls.push('wait '+ms); clock+=ms; fn();},
     pilotTurn:async(db,owner,phone,style,handle,caption,media,send)=>{clock+=processingMs; if(content==='done')return false; await send('Your plan'); return true;},
     Deno:{env:{get:()=>undefined},serve:fn=>handle=fn},fetch:async(url,options)=>{

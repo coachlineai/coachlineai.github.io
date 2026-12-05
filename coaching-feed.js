@@ -47,7 +47,10 @@ export async function openCoachingFeed(client){
   const more=element('button','Earlier activity'),status=element('p','Loading coaching records…');
   more.type='button';more.hidden=true;
   feed.append(element('h3','Messages and activity'),entries,more);
-  root.append(plans,feed,status);panel.replaceChildren(root);dialog.showModal();
+  const nutrition=element('section','');
+  nutrition.append(element('h3','Daily nutrition targets'),element('strong',client.energyTarget||'Target unavailable'));
+  if(client.macroTarget)nutrition.append(element('p',client.macroTarget));
+  root.append(nutrition,plans,feed,status);panel.replaceChildren(root);dialog.showModal();
   let oldest=null,busy=false;
   const urls=new Set();
   const alive=()=>dialog.open&&root.isConnected;

@@ -1,4 +1,5 @@
-import {openCoachingFeed} from './coaching-feed.js';
+import {dailyTargets,formatTarget} from './supabase/functions/_shared/nutrition.js?v=targets2';
+import {openCoachingFeed} from './coaching-feed.js?v=targets2';
 import {db,SUPABASE_URL,PUBLISHABLE_KEY} from './supabase-client.js';
 import {escapeHtml as e} from './profile-render.js';
 
@@ -24,12 +25,12 @@ export async function liveRoster(owner,preview){
     const matches=rows.filter(c=>(!status||c.payment===status) && (c.name+' '+c.digits).toLowerCase().includes(query.trim().toLowerCase()));
     if(sort!=='recent')matches.sort((a,b)=>(sort==='az'?1:-1)*String(a.name).localeCompare(String(b.name)));
     if(!matches.length){out.innerHTML='<p class="client-empty">'+(rows.length?'No clients match your filters.':'Completed client profiles will appear here.')+'</p>';return;}
-    out.innerHTML='<div class="client-table-scroll"><table class="registered-clients"><thead><tr>'+['Client','Mission and goal','Last reported activity','Payment','Before photo','Onboarding summary'].map(t=>'<th scope="col">'+t+'</th>').join('')+'</tr></thead><tbody>'+matches.map(c=>'<tr><th scope="row"><button data-feed="'+label(c.id)+'">'+label(c.name||'Client')+'</button>'+(unread.has(c.id)?'<span class="client-unread">New</span>':'')+'<small>•• '+label(c.digits)+' · Joined '+label(new Date(c.joined_at).toLocaleDateString())+'</small></th><td>'+label(c.mission||'—')+'<small>'+label(c.goal)+'</small></td><td>'+label(c.report?.status||'—')+(c.report?'<small>'+label(new Date(c.report.reported_at).toLocaleString())+'</small>':'')+'</td><td>'+label(c.payment)+(c.plan?'<small>'+label(labels[c.plan])+' · '+label(price.format(c.amount/100))+'</small>':'')+'</td><td>'+(c.photo==='Received'?'<button data-photo="'+label(c.id)+'">View photo</button>':label(c.photo))+'</td><td><button data-pdf="'+label(c.id)+'">Open PDF</button></td></tr>').join('')+'</tbody></table></div>';
+    out.innerHTML='<div class="client-table-scroll"><table class="registered-clients"><thead><tr>'+['Client','Mission and goal','Daily nutrition targets','Last reported activity','Payment','Before photo','Onboarding summary'].map(t=>'<th scope="col">'+t+'</th>').join('')+'</tr></thead><tbody>'+matches.map(c=>'<tr><th scope="row"><button data-feed="'+label(c.id)+'">'+label(c.name||'Client')+'</button>'+(unread.has(c.id)?'<span class="client-unread">New</span>':'')+'<small>•• '+label(c.digits)+' · Joined '+label(new Date(c.joined_at).toLocaleDateString())+'</small></th><td>'+label(c.mission||'—')+'<small>'+label(c.goal)+'</small></td><td>'+label(c.energyTarget)+'<small>'+label(c.macroTarget)+'</small></td><td>'+label(c.report?.status||'—')+(c.report?'<small>'+label(new Date(c.report.reported_at).toLocaleString())+'</small>':'')+'</td><td>'+label(c.payment)+(c.plan?'<small>'+label(labels[c.plan])+' · '+label(price.format(c.amount/100))+'</small>':'')+'</td><td>'+(c.photo==='Received'?'<button data-photo="'+label(c.id)+'">View photo</button>':label(c.photo))+'</td><td><button data-pdf="'+label(c.id)+'">Open PDF</button></td></tr>').join('')+'</tbody></table></div>';
   }
   async function fetchRows(){
     const next=[];
     for(let start=0;;start+=250){
-      const {data,error}=await db.rpc('creator_client_roster').order('joined_at',{ascending:false}).order('id').range(start,start+249);
+      const {data,error}=await db.rpc('creator_client_roster_with_nutrition').order('joined_at',{ascending:false}).order('id').range(start,start+249);
       if(run!==generation)return;
       if(error)throw error;
       next.push(...data);
@@ -37,7 +38,12 @@ export async function liveRoster(owner,preview){
     }
     const [alerts,statuses]=await Promise.all([db.rpc('creator_unread_clients'),db.rpc('creator_reported_statuses')]);
     const reports=new Map((statuses.data||[]).map(s=>[s.client_id,s]));
-    for(const row of next)row.report=reports.get(row.id);
+    for(const row of next){
+      row.report=reports.get(row.id);
+      const targets=dailyTargets(row.nutrition_profile);
+      row.energyTarget=targets?formatTarget(targets.dailyKcal)+' kcal per day':'Target unavailable';
+      row.macroTarget=(targets?.macroGrams.length?['protein','carbs','fat'].map(key=>formatTarget(targets.macroGrams.map(grams=>grams[key]))+' g '+key).join(' · '):'');
+    }
     if(run!==generation)return;
     rows.splice(0,rows.length,...next);
     if(!alerts.error){unread.clear();for(const item of alerts.data)unread.add(item.id);}

@@ -1,6 +1,6 @@
 import {workoutSessions} from './workout.js';
 import {renderJourney,renderPhotoGallery} from './journey.js?v=views3';
-import {nutritionEstimate,macroTargets,formatTarget} from './nutrition.js?v=workout1';
+import {dailyTargets,formatTarget} from './nutrition.js?v=targets2';
 const $=s=>document.querySelector(s);
 const api='https://kvpngwwaemdjwchslcov.supabase.co/rest/v1/rpc/';
 const key='sb_publishable_Ls2Da1rHiPIT8VR-9RbSGw_FkS_ofgL';
@@ -36,10 +36,9 @@ document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>go(b.dataset.ta
 function rows(kind,day){return data.events.filter(e=>e.kind===kind&&(!day||eventDay(e)===day));}
 function daily(view){
  const day=today(), meals=rows('meal_log',day),burn=rows('burn',day);
- const model=data.profile&&nutritionEstimate(data.profile);
- const targets=model?.intakeAt(data.profile.pace||0)||[];
- const show=!!model&&model.canShowIntake(targets);
- const macros=show?macroTargets({...data.profile,goal:data.goal},targets):[];
+ const nutrition=data.profile&&dailyTargets({...data.profile,goal:data.goal});
+ const targets=nutrition?.dailyKcal||[],macros=nutrition?.macroGrams||[];
+ const show=!!nutrition;
  const box=card(view);box.classList.add('nutrition-card');
  const bar=el(box,'div',null,'journey-heading');el(bar,'h2','Daily nutrition');btn(bar,'Log a meal',()=>openMeal(day),'soft');
  const eaten=meals.reduce((sum,e)=>sum+e.kcal,0);

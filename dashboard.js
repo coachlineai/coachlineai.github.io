@@ -7,7 +7,7 @@ import {db,requireUser,accountPage,publicLink,protectRestoredPage} from './supab
 import { initCoach } from './coach.js?v=call-settings-2';
 import {initBilling} from './billing.js?v=open-enrollment';
 import { initIncome } from './income.js?v=pilot8';
-import { showClients } from './clients.js?v=coaching2';
+import { showClients } from './clients.js?v=targets2';
 const $=s=>document.querySelector(s);let user,page,profile;
 function node(tag,text){const n=document.createElement(tag);n.textContent=text;return n;}
 let playbook;

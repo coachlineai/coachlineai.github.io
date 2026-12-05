@@ -45,7 +45,7 @@ test('daily training is sent in advance, and rest days suppress proof reminders'
 });
 
 test('dinner follow-up uses the client menu, and stops after logged nutrition or opt-out',async()=>{
-  assert.match((await check('Dinner',{followup:true}))[0],/beans.*LOG MEAL DINNER/);
+  assert.match((await check('Dinner',{followup:true}))[0],/beans.*photo of your dinner/);
   assert.deepEqual(await check('Dinner',{followup:true,logs:[{kind:'meal_log',meal_nutrients:{slot:'Dinner'}}]}),[]);
   assert.deepEqual(await check('Dinner',{reminders:false}),[]);
   assert.deepEqual(await check('Dinner',{date:'2026-11-29'}),[]);
