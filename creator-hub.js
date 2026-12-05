@@ -67,14 +67,14 @@ async function inbox(token){
   }else if(detail.manual)pane.append(el('p','Sending is available for verified, opted-in paying clients.'));
   pane.append(status);
 }
-let voiceEnabled=false, audience=0, busy=false, asset=null, fileUrl='',audioUrl='';
+let useVoiceBroadcast=false, audience=0, busy=false, asset=null, fileUrl='',audioUrl='';
 function clearAudio(){
   const audio=by('broadcast-audio');audio.pause();audio.removeAttribute('src');audio.hidden=true;
   if(audioUrl)URL.revokeObjectURL(audioUrl);audioUrl='';
 }
 function controls(){
   by('send-broadcast').disabled=busy || !audience || !draftId;
-  by('listen-note').hidden=!voiceEnabled;
+  by('listen-note').hidden=!useVoiceBroadcast;
   for(const id of ['listen-note','broadcast-file','instruction','draft','create-draft'])by(id).disabled=busy;
 }
 async function invoke(name,body){
@@ -99,8 +99,8 @@ by('draft').oninput=clearAudio;
 async function chat(token){
   const [count,history,voice]=await Promise.all([rpc('creator_send_count'),rpc('creator_send_history'),rpc('creator_voice_audience')]);
   if(token!==epoch)return;
-  voiceEnabled=voice.voiceEnabled;audience=voiceEnabled?voice.count:count;
-  by('audience').textContent=audience+(voiceEnabled?' eligible iMessage clients will receive your voice note. Links follow as text.':' eligible paying clients.');controls();
+  useVoiceBroadcast=Boolean(asset || voice.voiceOnly);audience=useVoiceBroadcast?voice.count:count;
+  by('audience').textContent=audience+(useVoiceBroadcast?' eligible iMessage clients will receive your voice note. Links follow as text.':' eligible paying clients.');controls();
   const list=by('sent-history');list.replaceChildren();
   for(const h of history)list.append(card(h.client?'Direct reply':'Broadcast',h.message+'\n'+h.sent+' sent · '+(h.total-h.sent-h.review-h.skipped)+' pending · '+h.review+' need review · '+h.skipped+' skipped',h.created_at));
   if(!history.length)list.append(el('p','No messages sent from this dashboard yet.'));
@@ -141,7 +141,7 @@ by('send-broadcast').onclick=async()=>{
   if(message!==draftValue){draftId=crypto.randomUUID();draftValue=message;}
   busy=true;controls();
   try{
-    const count=asset||voiceEnabled?(await invoke('creator-media',{action:'send',request:draftId,asset,message})).count:await rpc('creator_queue_message',{request:draftId,message});
+    const count=useVoiceBroadcast?(await invoke('creator-media',{action:'send',request:draftId,asset,message})).count:await rpc('creator_queue_message',{request:draftId,message});
     by('broadcast-file').value='';by('broadcast-file').onchange();
     by('draft-status').textContent='Queued for '+count+' clients.';await chat(epoch);
   }catch(err){by('draft-status').textContent=err.message;}finally{busy=false;controls();}

@@ -10,7 +10,7 @@ import { initIncome } from './income.js?v=receipts1';
 import { showClients } from './clients.js?v=targets2';
 const $=s=>document.querySelector(s);let user,page,profile;
 function node(tag,text){const n=document.createElement(tag);n.textContent=text;return n;}
-import {openHub} from './creator-hub.js?v=broadcast-media1';
+import {openHub} from './creator-hub.js?v=broadcast-pref2';
 function routeDashboard() {
   if (!profile) return;
   const section = location.hash.split('/')[0].slice(1);
