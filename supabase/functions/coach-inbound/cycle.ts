@@ -114,7 +114,11 @@ export async function captureCycle(db:Database,c:any,text:string,media:string,ha
           report.status==='done'?'Workout marked complete.'+(totals?' Saved '+totals+'.':'')+' '+(c.photo_consent_at?workoutFollowup:'For strength work, text the exercise and reps you finished in each set.'):
           'Logged '+totals+' reps. Tell me when the whole session is done.';
       }
-      if(!media || !reportedSession || report.status==='skipped'){await job(db,id,'workout-reply:'+handle,'reply',{message});return true;}
+      if(!media || !reportedSession || report.status==='skipped'){
+        const win=reportedSession && report.status!=='skipped' && /\b(?:goal|personal (?:best|record)|new pr|first ever)\b/i.test(text);
+        await job(db,id,'workout-reply:'+handle,'reply',{message,...(win?{reportedWin:text.slice(0,400)}:{})});
+        return true;
+      }
       reportReply=report.status==='done'?'Workout marked complete. ':'Your exercise log is saved. ';
     }
   }

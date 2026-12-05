@@ -21,8 +21,16 @@ export async function conciseSpeech(script:string,generate:GenerateSpeech){
   const words=(value:string)=>value.trim().split(/\s+/u).length;
   if(words(script)<=55)return script;
   // Keep the selected next step audible even when a long answer needs a shorter narration.
-  const boundary=script.lastIndexOf(' By the way, ');
-  if(boundary>0 && words(script.slice(boundary))<=55){
+  let boundary=script.lastIndexOf(' By the way, ');
+  if(boundary<0){
+    const request=script.search(/ (?=I[’']m still missing your .+? before photos?\b|Did you have (?:breakfast|lunch|snack|dinner) yet\?|When you finish today’s workout,|Your session is logged\.)/);
+    if(request>0){
+      const before=script.slice(0,request);
+      const opener=before.match(/[.!?] (?![.!?])([^.!?]{1,65}[.!?]+)$/);
+      boundary=opener && words(opener[1])<=8?before.length-opener[1].length-1:request;
+    }
+  }
+  if(boundary>0 && words(script.slice(boundary))<=70){
     const answer=await conciseSpeech(script.slice(0,boundary),generate);
     return answer+script.slice(boundary);
   }

@@ -71,3 +71,22 @@ test('retrying a rejected scheduled link starts after the accepted native note',
   assert.deepEqual(await check('Training plan',{voiceSlot:true,resume:saved,mediaPayloads}),['https://example.org/progress']);
   assert.equal(mediaPayloads[0].media_url,undefined);
 });
+
+test('goal celebrations can stand on their own and respect clean language',async()=>{
+  const prior=[];
+  const query={select(){return query},eq(){return query},order(){return query},limit(){return {data:prior}}};
+  const context=vm.createContext({createClient:()=>({from:()=>query}),Deno:{env:{get(){}},serve(){}},Response});
+  vm.runInContext(stripTypeScriptTypes(source),context);
+  const style={tone:['Hip'],styleNotes:'Celebrate a real goal with high energy.'};
+  const words='Let’s fucking gooooo! You hit your first pull-up. I’m proud of you!';
+  context.outcome=words;
+  vm.runInContext('generate=async()=>({message:outcome})',context);
+  const job={kind:'reply',input:{reportedWin:'I completed my first pull-up and hit my goal!',message:'Workout marked complete. Send a workout snap and the reps you did.'}};
+  const client={creator_id:'trainer',phone:'fixture'};
+  assert.equal((await context.messages(job,client,style))[0].body,words+' Workout marked complete.');
+  prior.push({question:'Keep it clean please.'});
+  assert.equal((await context.messages(job,client,style))[0].body,'You reached the goal you set. I’m proud of you! Workout marked complete.');
+  context.outcome='';
+  assert.equal((await context.messages(job,client,style))[0].body,job.input.message);
+  assert.equal((await context.messages({input:{goalMilestone:true}},client,style))[0].body,'You reached the goal you set. I’m proud of you!');
+});

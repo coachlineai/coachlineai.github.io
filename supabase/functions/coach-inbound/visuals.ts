@@ -43,7 +43,7 @@ export function visualInstructions() {
 }
 
 export function offeredMealVisual(answer?: string) {
-  return Object.keys(mealOffers).find(key => answer?.split('\n\nBy the way,')[0].trimEnd().endsWith(mealOffers[key]));
+  return Object.keys(mealOffers).find(key => answer?.split(/\n\n/).some(para=>para.trimEnd().endsWith(mealOffers[key])));
 }
 
 export function mealVisualReply(raw: string, question: string, previous?: string) {

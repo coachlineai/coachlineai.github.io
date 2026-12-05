@@ -1,3 +1,4 @@
+import {hipGreeting,reportedGoal,reminderPreferences,repeatedRequest,repeatOpenerInstruction,addReminderOpener} from '../supabase/functions/_shared/personality.ts';
 import {startingPhotoReminder,planReminder,mealPhotoSlot} from '../supabase/functions/_shared/follow-through.ts';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -33,17 +34,17 @@ const source=readFileSync(new URL('../supabase/functions/coach-inbound/index.ts'
 const script=stripTypeScriptTypes(source.replace(/^import .*;$/gm,''));
 const question='How many sets of squats should I do today?';
 const sender='+12025550104',line='+12025550105',reply='Start with the two sets on your plan.';
-async function incoming({words=question,content='',eligible=true,consent=true,age=30,paused=false,voice=false,brokenAudio=false,sendStatus=200,linkStatus=200,answer=reply,duplicate=false,baseline=false,goal='Maintain',attached=clip,menu=false,lastAnswer='',food=false}={}){
+async function incoming({words=question,content='',eligible=true,consent=true,age=30,paused=false,voice=false,brokenAudio=false,sendStatus=200,linkStatus=200,answer=reply,duplicate=false,baseline=false,goal='Maintain',attached=clip,menu=false,lastAnswer='',food=false,style={},sex='Male'}={}){
   const updates=[],sent=[],captures=[],history=[],writes=[];
   const profile={client_key:'client',creator_id:'owner',birth_date:(2026-age)+'-01-01',coaching_paused:paused,
-    voice_imessage:true,coaching_processing_consent_at:consent?'yes':null,photo_consent_at:(baseline||menu)?'yes':null,photo_consent_version:(baseline||menu)?'progress-photos-v2':null,photo_saved_at:menu?'yes':null,coaching_goal:goal,routine_zone:menu?'UTC':null};
+    voice_imessage:true,coaching_processing_consent_at:consent?'yes':null,photo_consent_at:(baseline||menu)?'yes':null,photo_consent_version:(baseline||menu)?'progress-photos-v2':null,photo_saved_at:menu?'yes':null,coaching_goal:goal,sex,routine_zone:menu?'UTC':null};
   let downloads=0,transcriptions=0,speech='';
   const db={
     from(table){
       const q={select(){return q},eq(){return q},in(){return q},order(){return q},limit(){return q},gte(){return q},or(){return q},
         update(values){updates.push(values);return q},upsert(values){writes.push([table,values]);return q},
         single(){return Promise.resolve({data:table==='coach_client_intake'?profile:{handle:'msg'}})},
-        maybeSingle(){return Promise.resolve({data:{creator_id:'owner',phone_line:line,published_style:{}}})},
+        maybeSingle(){return Promise.resolve({data:{creator_id:'owner',phone_line:line,published_style:style}})},
         then(ok,fail){return Promise.resolve({data:table==='coach_phone_turns' && lastAnswer?[{question:'Earlier',answer:lastAnswer,received_at:new Date().toISOString()}]:[]}).then(ok,fail)}
       };return q;
     },
@@ -57,7 +58,7 @@ async function incoming({words=question,content='',eligible=true,consent=true,ag
     }
   };
   const ctx=vm.createContext({Buffer,Response,AbortSignal,URL,console,setTimeout,clearTimeout,
-    startingPhotoReminder,planReminder,mealPhotoSlot,Deno:{serve(){},env:{get(){return undefined}}},createClient:()=>db,modelProfile:()=>({age}),activity,read,consentCopy,profileFields:'*',
+    hipGreeting,reportedGoal,reminderPreferences,repeatedRequest,repeatOpenerInstruction,addReminderOpener,startingPhotoReminder,planReminder,mealPhotoSlot,Deno:{serve(){},env:{get(){return undefined}}},createClient:()=>db,modelProfile:()=>({age}),activity,read,consentCopy,profileFields:'*',
     photoCaption:()=>null,modelRequest:async(_url,opts)=>{
       history.push(JSON.parse(opts.body).contents.at(-1).parts);
       return Response.json({candidates:[{content:{parts:[{text:answer}]}}]});
@@ -184,4 +185,22 @@ test('an uncaptioned requested meal photo logs the requested slot and replies us
   const logs=r.writes.filter(([table,row])=>table==='client_activity' && row.kind==='meal_log');
   assert.equal(logs.length,1);assert.equal(logs[0][1].meal_nutrients.slot,'Lunch');
   assert.equal(logs[0][1].kcal,180);assert.match(r.speech,/Logged Eggs/);
+});
+
+test('a repeat reminder uses a varied Hip opener and asks only for outstanding views',async()=>{
+ const earlier='By the way, send your front, back and side starting photos so we can compare your progress.';
+ for(const [sex,opener] of [['Male','And whassup broooo!'],['Female','And whassup!'],[undefined,'Quick check-in!']]){
+   const result=await incoming({baseline:true,voice:true,style:{tone:['Hip']},sex,lastAnswer:earlier,answer:reply+' [[OPENER: '+opener+']]' });
+   assert.match(result.speech,/I’m still missing your back and side before photos/);
+   assert.ok(result.speech.includes(opener));assert.doesNotMatch(result.speech,/front|\[\[/);
+ }
+ const first=await incoming({baseline:true,voice:true,style:{tone:['Hip']},answer:reply});
+ assert.doesNotMatch(first.speech,/still missing/);
+});
+test('a reported win gets its own reply, while a future goal still receives its normal check-in',async()=>{
+ const cheers='Let’s fucking gooooo! I’m proud of you for hitting your goal.';
+ const won=await incoming({voice:true,words:'I finally hit my goal!',answer:cheers,menu:true});
+ assert.equal(won.speech,cheers);
+ const later=await incoming({voice:true,words:'I hope I hit my goal.',answer:'We can work toward that.',menu:true});
+ assert.match(later.speech,/did you have breakfast/);
 });
