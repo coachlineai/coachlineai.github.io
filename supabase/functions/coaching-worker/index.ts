@@ -301,7 +301,7 @@ async function process(j:any){
         await read(db.from('coach_phone_turns').update({state:'voice_cancelled'}).eq('handle',voiceTurn).in('state',['processing','voice_queued']));
         await update({state:'done',lease:null});return;
       }
-      const note=voice && speech && await prepareVoiceNote(db,c.client_key,c.creator_id,voice,speech.script || (speech.links?'Here’s the link you asked for.':''),generate);
+      const note=voice && speech && await prepareVoiceNote(db,c.client_key,c.creator_id,voice,speech.script || (speech.links?'Here’s the link you asked for.':''),generate,j.input?.replyLanguage);
       if(voice && !note)throw Error('Retry audio preparation');
       async function textContent(){
         if(batch[i].withDashboard)return content+'\n\nView your dashboard: '+await progressLink(db,c.client_key,'today');

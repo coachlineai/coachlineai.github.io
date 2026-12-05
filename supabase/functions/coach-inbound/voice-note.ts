@@ -13,7 +13,7 @@ export async function selectReplyVoice(db:any,client:string,owner:string,service
   return undefined;
 }
 
-export async function prepareVoiceNote(db:any,client:string,owner:string,voice:string,text:string,generate:GenerateSpeech){
+export async function prepareVoiceNote(db:any,client:string,owner:string,voice:string,text:string,generate:GenerateSpeech,language?:string){
   if(!text || !voice || !voiceKey())return null;
   const currentVoice = async () => {
     const {data,error} = await db.rpc('client_elevenlabs_voice',{client,owner_id:owner});
@@ -26,7 +26,7 @@ export async function prepareVoiceNote(db:any,client:string,owner:string,voice:s
     stage='spoken summary';
     const script=await conciseSpeech(text,generate);
     stage='synthesis';
-    const opus=await speak(voice,script,'opus_48000_32');
+    const opus=await speak(voice,script,'opus_48000_32',language);
     stage='audio validation';
     const audio=opusCaf(opus);
     stage='eligibility';

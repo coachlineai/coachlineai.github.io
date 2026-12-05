@@ -85,3 +85,19 @@ test('only long spoken replies use Gemini, and a bad summary stays out of synthe
   await assert.rejects(conciseSpeech(speech.script,async()=>({script:'Listen here '+url})));
   await assert.rejects(conciseSpeech(speech.script,async()=>({script:speech.script})));
 });
+
+test('Spanish and French request explicit pronunciation while English keeps the saved voice model',async t=>{
+  const {speak}=await import('../supabase/functions/_shared/elevenlabs.ts');
+  globalThis.Deno={env:{get:()=> 'fixture'}};
+  t.after(()=>{delete globalThis.Deno;});
+  const requests=[];
+  t.mock.method(globalThis,'fetch',async(url,options)=>{
+    assert.ok(url.includes('/authors-voice?'));
+    requests.push(JSON.parse(options.body));return new Response(new Uint8Array([1]));
+  });
+  for(const [code,text] of [['es','Respira hondo.'],['fr','Respire doucement.'],['en','Take a deep breath.']]){
+    await speak('authors-voice',text,'opus_48000_32',code);
+  }
+  assert.deepEqual(requests.map(r=>[r.model_id,r.language_code]),[
+    ['eleven_flash_v2_5','es'],['eleven_flash_v2_5','fr'],['eleven_multilingual_v2',undefined]]);
+});

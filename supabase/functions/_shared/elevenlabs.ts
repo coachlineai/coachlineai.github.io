@@ -20,11 +20,11 @@ export async function voiceError(response: Response) {
   return Error('ElevenLabs could not complete the request. Check the recording and try again.');
 }
 
-export async function speak(voice: string, text: string, format: 'mp3_44100_128' | 'opus_48000_32') {
+export async function speak(voice: string, text: string, format: 'mp3_44100_128' | 'opus_48000_32', language?:string) {
   const response = await elevenLabs('text-to-speech/' + encodeURIComponent(voice) + '?output_format=' + format, {
     method: 'POST',
     headers: {'Content-Type':'application/json'},
-    body: JSON.stringify({text, model_id:'eleven_multilingual_v2'})
+    body: JSON.stringify({text, ...(language==='es'||language==='fr'?{model_id:'eleven_flash_v2_5',language_code:language}:{model_id:'eleven_multilingual_v2'})})
   });
   if (!response.ok) throw await voiceError(response);
   const audio = new Uint8Array(await response.arrayBuffer());
