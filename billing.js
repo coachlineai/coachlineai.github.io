@@ -34,9 +34,11 @@ export async function initBilling(user, updateIncome) {
   async function refresh() {
     try {
       const result = await request('status');
-      const status = labels[result.state] || 'Payments unavailable';
+      const platform = result.platformSales === true;
+      if (platform) setup.closest('[data-settings="payments"]').querySelector('p').textContent='Coaching payments go to Coachline. Your share is settled separately.';
+      const status = platform && result.state==='connected' ? 'Live payments enabled through Coachline' : labels[result.state] || 'Payments unavailable';
       setup.textContent = status;
-      connect.hidden=result.state==='sandbox';
+      connect.hidden=platform || result.state==='sandbox';
       connect.disabled = connecting || !['unconnected','onboarding','connected'].includes(result.state);
       connect.textContent = result.state==='connected' ? 'Manage Stripe payouts' : result.state==='onboarding' ? 'Continue Stripe setup' : 'Set up US payouts with Stripe';
       checkout.disabled = result.state !== 'connected';
