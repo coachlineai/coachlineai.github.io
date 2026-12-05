@@ -37,11 +37,8 @@ export async function liveBilling(req:Request,body:any,client?:{creator_id:strin
     }
     const excluded = await admin.from('creator_payout_exclusions').select('creator_id').eq('creator_id',creatorId).maybeSingle();
     if (excluded.error) throw excluded.error;
-    // This creator's coaching sales settle on Coachline's own Stripe account.
-    const platformSales = creatorId === '2f6745cc-a8bc-4cfc-a309-6d0a76983574';
-    const platformAccount = 'acct_1UepI00MLlbZWRqc';
     function unavailable(state:string, message:string) {
-      return action==='status' ? json({state,platformSales,total:0,clients:0,payments:[],payouts:[]}) : json({error:message},409);
+      return action==='status' ? json({state,total:0,clients:0,payments:[],payouts:[]}) : json({error:message},409);
     }
     if (quote && (excluded.data || demoEmail))
       return json({live:true,prices:await pricing(),available:false});
@@ -62,7 +59,7 @@ export async function liveBilling(req:Request,body:any,client?:{creator_id:strin
       if (!response.ok) throw new Error(result.error?.code || 'Stripe request failed');
       return result;
     }
-    if (!platformSales && !account && action==='connect') {
+    if (!account && action==='connect') {
       const created = await stripe('accounts',{
         type:'express',country:'US','metadata[creator_id]':creatorId,
         'capabilities[card_payments][requested]':'true','capabilities[transfers][requested]':'true',
@@ -74,20 +71,15 @@ export async function liveBilling(req:Request,body:any,client?:{creator_id:strin
       if (!current.data) throw Error('Account mapping unavailable');
       account = current.data.account_id;
     }
-    if (quote && !platformSales && !account) return json({live:true,prices:await pricing(),available:false});
-    if (!platformSales && !account) return unavailable('unconnected','Set up Stripe payouts first.');
-    const acct = await stripe(platformSales ? 'account' : 'accounts/'+account);
-    if (platformSales && acct.id !== platformAccount) {
-      if (quote) return json({live:true,prices:await pricing(),available:false});
-      return unavailable('setup','Coachline’s Stripe account does not match its billing configuration.');
-    }
+    if (quote && !account) return json({live:true,prices:await pricing(),available:false});
+    if (!account) return unavailable('unconnected','Set up Stripe payouts first.');
+    const acct = await stripe('accounts/'+account);
     const schedule = acct.settings?.payouts?.schedule;
     const verified = acct.charges_enabled && acct.payouts_enabled && acct.capabilities?.transfers==='active';
     const monthly = schedule?.interval==='monthly' && schedule.monthly_anchor===15;
-    const ready = platformSales ? Boolean(acct.charges_enabled && acct.payouts_enabled) : verified && monthly;
+    const ready = verified && monthly;
     if (quote) return json({live:true,prices:await pricing(),available:Boolean(ready)});
     if (action==='connect') {
-      if (platformSales) return json({error:'Coachline manages Stripe for this creator.'},409);
       const back = site+'/dashboard.html#settings/payments';
       if (!monthly) await stripe('accounts/'+account,{'settings[payouts][schedule][interval]':'monthly','settings[payouts][schedule][monthly_anchor]':'15'});
       const link = verified ? await stripe('accounts/'+account+'/login_links',{}) :
@@ -126,13 +118,13 @@ export async function liveBilling(req:Request,body:any,client?:{creator_id:strin
             'invoice_creation[invoice_data][metadata][creator_id]':creatorId,
             'invoice_creation[invoice_data][metadata][coachline_plan]':'one_time',
             'customer_creation':'always',
-            ...(platformSales ? {} : {'payment_intent_data[transfer_data][destination]':account,
-            'payment_intent_data[transfer_data][amount]':String(Math.round(cents*0.8))})
+            'payment_intent_data[transfer_data][destination]':account,
+            'payment_intent_data[transfer_data][amount]':String(Math.round(cents*0.8))
           } : {
             'line_items[0][price_data][recurring][interval]':interval,
             'subscription_data[metadata][creator_id]':creatorId,
-            ...(platformSales ? {} : {'subscription_data[transfer_data][destination]':account,
-            'subscription_data[transfer_data][amount_percent]':'80'})
+            'subscription_data[transfer_data][destination]':account,
+            'subscription_data[transfer_data][amount_percent]':'80'
           }) as Record<string,string>,
           'line_items[0][quantity]': '1',
           'line_items[0][price_data][currency]': 'usd',
@@ -144,7 +136,7 @@ export async function liveBilling(req:Request,body:any,client?:{creator_id:strin
           client_reference_id:clientRef,
           success_url: site + '/payment.html#session={CHECKOUT_SESSION_ID}',
           cancel_url: site + '/plans.html'
-        }, {'Idempotency-Key':'coachline-checkout-v2-'+(platformSales?'platform-':'')+clientRef+'-'+interval+'-'+cents+'-'+Math.floor(Date.now()/86400000)});
+        }, {'Idempotency-Key':'coachline-checkout-v2-'+clientRef+'-'+interval+'-'+cents+'-'+Math.floor(Date.now()/86400000)});
         if(session.livemode!==true || !session.id?.startsWith('cs_live_'))throw Error('Unexpected checkout mode');
         const saved = await admin.from('coaching_orders').upsert({
           session_id:session.id, creator_id:creatorId, plan:interval,
@@ -168,7 +160,7 @@ export async function liveBilling(req:Request,body:any,client?:{creator_id:strin
       return rows;
     }
     const [invoices, subscriptions, payouts] = await Promise.all([
-      list('invoices?expand[]=data.charge.transfer'), list('subscriptions?status=active'), platformSales ? Promise.resolve([]) : list('payouts',true)
+      list('invoices?expand[]=data.charge.transfer'), list('subscriptions?status=active'), list('payouts',true)
     ]);
     const payments = invoices.filter(i => i.currency === 'usd' &&
       (i.subscription_details?.metadata?.creator_id === creatorId || (i.metadata?.coachline_plan === 'one_time' && i.metadata.creator_id === creatorId)) && i.charge && typeof i.charge === 'object')
@@ -179,9 +171,9 @@ export async function liveBilling(req:Request,body:any,client?:{creator_id:strin
         return {date:day(charge.created), type:i.metadata?.coachline_plan==='one_time'?'One-time payment':i.billing_reason==='subscription_create'?'First payment':'Subscription payment',
           client:{name:i.customer_name || 'Client', digits:(i.customer_phone || '').slice(-4)},
           status:refunded ? (refunded===paid?'Refunded':'Partially refunded') : charge.status==='succeeded'?'Paid':charge.status==='failed'?'Failed':'Pending',
-          paid,refunded,earnings:platformSales ? 0 : charge.transfer?.destination===account ? charge.transfer.amount-charge.transfer.amount_reversed : 0};
+          paid,refunded,earnings:charge.transfer?.destination===account ? charge.transfer.amount-charge.transfer.amount_reversed : 0};
       });
-    return json({state:ready?'connected':'onboarding',live,platformSales,
+    return json({state:ready?'connected':'onboarding',live,
       clients:new Set(subscriptions.filter(s=>s.metadata?.creator_id===creatorId).map(s=>s.customer)).size,
       total:payments.reduce((n,p)=>n+p.earnings,0),
       entries:payments.map(p=>({date:p.date,net:p.earnings})), payments,payouts:payouts.filter(p=>p.currency==='usd').map(p=>({id:p.id,date:day(p.arrival_date),amount:p.amount,status:({paid:'Deposited',in_transit:'On the way',pending:'Scheduled',failed:'Failed',canceled:'Canceled'} as Record<string,string>)[p.status] || p.status}))});

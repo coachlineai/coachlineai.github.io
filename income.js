@@ -105,7 +105,7 @@ export function initIncome() {
       const payout = sample ? transfers().find(item => item.id === id) : selected[0];
       const value = sample ? sum(included(id)) : id==='previous' ? selected.reduce((n,p)=>n+p.amount,0) : payout?.amount || 0;
       const caption = !sample && id==='previous' ? selected.length+' deposits' : payout ? payout.status + ' · ' + dateLabel(payout.date) : empty;
-      const info = id === 'next' && (sample || !live.platformSales) ? `
+      const info = id === 'next' ? `
         <details class="payout-info">
           <summary aria-label="How your next payout is calculated"><span aria-hidden="true">i</span></summary>
           <p class="payout-note">Creator payouts include the 80% share available for the monthly payout on the 15th.</p>
