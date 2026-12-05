@@ -238,11 +238,12 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
     return done();
   }
   if(gateway.creator_id && !routing.data && !m.opted_out && !/^(stop|stopall|unsubscribe|cancel|end|quit|start|help)$/i.test(caption)) {
-    const page=await db.from('published_pages').select('slug').eq('content->>phone',gateway.phone_line).limit(1).maybeSingle();
-    if(page.error)return new Response(null,{status:503});
-    if(page.data?.slug){
-      const join='https://coachlineai.github.io/join.html?coach='+encodeURIComponent(page.data.slug);
-      await sendCoachMessages(sender,gateway.phone_line,'Welcome to Coachline! Start here to set up coaching: '+join+'\n\nThen send the suggested greeting in this thread.','');
+    const invite=await db.rpc('direct_coaching_invite',{owner_id:gateway.creator_id,sender,destination:m.to_number});
+    if(invite.error)return new Response(null,{status:503});
+    if(invite.data?.paused)return done();
+    if(invite.data?.token){
+      const join='https://coachlineai.github.io/join.html?coach='+encodeURIComponent(invite.data.slug)+'#direct='+invite.data.token;
+      await sendCoachMessages(sender,gateway.phone_line,'Welcome to Coachline! Tap your personal link to start coaching: '+join,'');
       return done();
     }
   }

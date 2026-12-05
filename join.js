@@ -4,6 +4,7 @@ const id=s=>document.getElementById(s);
 const params=new URLSearchParams(location.search);
 const privateTest=params.has('test');
 const slug=params.get(privateTest?'test':'coach');
+const directTicket=privateTest?null:new URLSearchParams(location.hash.slice(1)).get('direct');
 if(privateTest && !(await db.auth.getUser()).data.user){
   location.replace('signin.html?test='+encodeURIComponent(slug||''));
 }
@@ -13,7 +14,12 @@ const name=(privateTest?page.data?.draft:page.data?.content)?.name?.trim();
 if(!name){id('signup').hidden=true;id('status').textContent=privateTest?'Sign in with the creator account that owns this QR code.':'Open the link on your coach’s published page.';}
 else {
   id('heading').textContent = 'Start coaching with ' + name;
-  prefillCreatorPhone().catch(() => {});
+  if(directTicket){
+    id('mobile-label').hidden=true;
+    id('mobile').disabled=true;
+    id('intro').textContent='You’ve already texted your coach. Confirm your age and messaging permission to start your personal onboarding.';
+    id('submit').textContent='Continue to onboarding';
+  }else prefillCreatorPhone().catch(() => {});
 }
 
 async function prefillCreatorPhone() {
@@ -62,6 +68,18 @@ async function check(ref) {
 }
 id('signup').onsubmit=async e=>{
   e.preventDefault();
+  if(directTicket){
+    id('submit').disabled=true;
+    try {
+      const {data,error}=await publicDb.rpc('accept_direct_coaching_invite',{ticket:directTicket,page_slug:slug,consent:id('agree').checked,old_enough:id('age').checked});
+      if(error||!data)throw Error();
+      location.replace('./onboarding/#'+encodeURIComponent(data));
+    }catch{
+      id('status').textContent='Couldn’t open onboarding. Try again or text your coach for a fresh link.';
+      id('submit').disabled=false;
+    }
+    return;
+  }
   const mobile=normalizeCreatorPhone(id('mobile').value);
   if(!mobile){id('status').textContent='Enter a mobile number with its country code.';return;}
   id('submit').disabled=true;
