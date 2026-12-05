@@ -15,7 +15,7 @@ let prices, available=false, selected=preview && ['once','year','week'].includes
 const currency=cents=>new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(cents/100);
 const titles={year:'Annual coaching',week:'Weekly coaching',once:'One-time payment'};
 function checkoutUrl(value){
-  try{const url=new URL(value);return url.origin==='https://checkout.stripe.com' && url.pathname.startsWith('/c/pay/') ? url.href : null;}catch{return null;}
+  try{const url=new URL(value);return url.origin==='https://checkout.stripe.com' && /^\/(c|g)\/pay\/[^/]+/.test(url.pathname) ? url.href : null;}catch{return null;}
 }
 async function billing(action,extra={}){
   const r=await fetch('https://kvpngwwaemdjwchslcov.supabase.co/functions/v1/creator-billing',{
