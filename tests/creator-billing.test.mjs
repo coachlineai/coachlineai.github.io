@@ -5,10 +5,10 @@ import {stripTypeScriptTypes} from 'node:module';
 import vm from 'node:vm';
 const source=readFileSync(new URL('../supabase/functions/creator-billing/index.ts',import.meta.url),'utf8').replace(/^import .*;$/gm,'');
 const ticket='11111111-1111-4111-8111-111111111111';
-function fixture({ready=true,key='',record=true,birth='1994-01-01',photos=true,self=true}={}){
+function fixture({ready=true,key='',record=true,birth='1994-01-01',photos=true,skipped=false,self=true}={}){
  let serve;const recorded=[],calls=[];
  const db={
-   from(table){return {select(){return this},eq(){return this},not(){return this},gte(){return this},maybeSingle(){return {data:table==='coach_pricing'?null:record?{client_key:'client',creator_id:'creator',phone:'test',birth_date:birth,photo_consent_at:photos?'accepted':null}:null}}}},
+   from(table){return {select(){return this},eq(){return this},not(){return this},gte(){return this},maybeSingle(){return {data:table==='coach_pricing'?null:record?{client_key:'client',creator_id:'creator',phone:'test',birth_date:birth,photo_consent_at:photos?'accepted':null,photo_skipped_at:skipped?'declined':null}:null}}}},
    rpc(name,args){if(name==='confirm_test_checkout')recorded.push(args);return {data:({launch_self_test:self,pilot_client_ready:ready,coach_has_paid_access:false,pilot_contact_line:'test-line',pilot_lifetime_quote:9999})[name]}}
  };
  const fetch=async(url,opts)=>{calls.push({url,opts});return Response.json({id:'cs_test_example',livemode:false,url:'https://checkout.stripe.com/c/pay/example'})};
@@ -40,6 +40,7 @@ test('checkout and payment simulation enforce adult eligibility and photo permis
      assert.equal(f.calls.length,0);assert.equal(f.recorded.length,0);
    }
  }
+ assert.equal((await (await fixture({self:false,photos:false,skipped:true}).request('intake-prices')).json()).live,true);
  assert.deepEqual(await (await fixture({photos:false}).request('intake-prices')).json(),{reviewPhotos:true});
 });
 

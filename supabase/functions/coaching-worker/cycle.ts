@@ -2,7 +2,7 @@ import {coachingNutrition} from '../_shared/nutrition.js';
 export const consentCopy='Want personalized plans and weekly check-ins? Google Gemini processes your questionnaire, any check-in photos you choose to share, and workout screenshots. Your trainer can view the messages and uploads. Reply COACH ON to agree or COACH OFF anytime to turn this off.';
 type Database = any;
 export async function read(query:any){const r=await query;if(r.error)throw r.error;return r.data;}
-export const profileFields='photo_consent_version,photo_consent_at,routine_reminders,routine_zone,photo_requested_at,client_key,creator_id,phone,first_name,sex,birth_date,workouts,coaching_goal,coaching_motivation,coaching_barrier,height_cm,weight_kg,target_weight_kg,weekly_pace_lb,workout_styles,session_length,food_allergies,other_food_allergy,has_trainer,referral_source,tried_calorie_apps,tried_fitness_apps,photo_saved_at,photo_skipped_at,voice_imessage,coaching_processing_consent_at,coaching_paused,completed_at';
+export const profileFields='daily_step,daily_preferences,photo_consent_version,photo_consent_at,routine_reminders,routine_zone,photo_requested_at,client_key,creator_id,phone,first_name,sex,birth_date,workouts,coaching_goal,coaching_motivation,coaching_barrier,height_cm,weight_kg,target_weight_kg,weekly_pace_lb,workout_styles,session_length,food_allergies,other_food_allergy,has_trainer,referral_source,tried_calorie_apps,tried_fitness_apps,photo_saved_at,photo_skipped_at,voice_imessage,coaching_processing_consent_at,coaching_paused,completed_at';
 export function modelProfile(row:any){
   const {photo_consent_version,photo_consent_at,client_key,creator_id,phone,photo_requested_at,photo_saved_at,photo_skipped_at,voice_imessage,coaching_processing_consent_at,coaching_paused,completed_at,birth_date,...answers}=row;
   const today=new Date().toISOString().slice(0,10);
@@ -15,7 +15,7 @@ export function routineClock(zone: string | null, now = new Date()) {
   const parts=new Intl.DateTimeFormat('en-US',{timeZone:zone,weekday:'long',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(now);
   const get=(key:string)=>parts.find(p=>p.type===key)?.value||'';
   const hour=Number(get('hour'));
-  const meal=hour<5?'overnight':hour<11?'Breakfast':hour<15?'Lunch':hour<17?'Snack':'Dinner';
+  const meal=hour<5?'overnight':hour<12?'Breakfast':hour<15?'Lunch':hour<17?'Snack':'Dinner';
   return {day:get('year')+'-'+get('month')+'-'+get('day'),weekday:get('weekday'),time:get('hour')+':'+get('minute'),meal};
 }
 export async function activity(db:Database,id:string,key:string,kind:string,body:string,extra:Record<string,unknown>={}){

@@ -34,7 +34,7 @@ export function planReminder(question:string,check:any,rows:any[],mealPlan:strin
   const line=mealPlan.split('\n').find(line=>line.startsWith(weekday+':'))||'';
   const available=meals.filter(slot=>line.includes(slot+':'));
   const due=meals.slice(0,meals.indexOf(check.mealPeriod)+1).reverse();
-  const slot=due.find(s=>available.includes(s) && !check.loggedMeals.includes(s));
+  const slot=due.find(s=>(s!=='Breakfast' || check.mealPeriod==='Breakfast') && available.includes(s) && !check.loggedMeals.includes(s));
   const mealPrompt=slot?'By the way, did you have '+slot.toLowerCase()+' yet?'+(photos?' If so, send a photo of your '+slot.toLowerCase()+' so I can estimate the calories and macros.':' You can log it on your dashboard.'):'';
   return trainingQuestion&&!foodQuestion ? workoutPrompt()||mealPrompt : mealPrompt||workoutPrompt();
 }

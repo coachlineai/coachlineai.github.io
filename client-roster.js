@@ -25,7 +25,7 @@ export async function liveRoster(owner,preview){
     const matches=rows.filter(c=>(!status||c.payment===status) && (c.name+' '+c.digits).toLowerCase().includes(query.trim().toLowerCase()));
     if(sort!=='recent')matches.sort((a,b)=>(sort==='az'?1:-1)*String(a.name).localeCompare(String(b.name)));
     if(!matches.length){out.innerHTML='<p class="client-empty">'+(rows.length?'No clients match your filters.':'Completed client profiles will appear here.')+'</p>';return;}
-    out.innerHTML='<div class="client-table-scroll"><table class="registered-clients"><thead><tr>'+['Client','Mission and goal','Daily nutrition targets','Last reported activity','Payment','Before photo','Onboarding summary'].map(t=>'<th scope="col">'+t+'</th>').join('')+'</tr></thead><tbody>'+matches.map(c=>'<tr><th scope="row"><button data-feed="'+label(c.id)+'">'+label(c.name||'Client')+'</button>'+(unread.has(c.id)?'<span class="client-unread">New</span>':'')+'<small>•• '+label(c.digits)+' · Joined '+label(new Date(c.joined_at).toLocaleDateString())+'</small></th><td>'+label(c.mission||'—')+'<small>'+label(c.goal)+'</small></td><td>'+label(c.energyTarget)+'<small>'+label(c.macroTarget)+'</small></td><td>'+label(c.report?.status||'—')+(c.report?'<small>'+label(new Date(c.report.reported_at).toLocaleString())+'</small>':'')+'</td><td>'+label(c.payment)+(c.plan?'<small>'+label(labels[c.plan])+' · '+label(price.format(c.amount/100))+'</small>':'')+'</td><td>'+(c.photo==='Received'?'<button data-photo="'+label(c.id)+'">View photo</button>':label(c.photo))+'</td><td><button data-pdf="'+label(c.id)+'">Open PDF</button></td></tr>').join('')+'</tbody></table></div>';
+    out.innerHTML='<div class="client-table-scroll"><table class="registered-clients"><thead><tr>'+['Client','Mission and goal','Daily nutrition targets','Logged today','Last reported activity','Payment','Before photo','Onboarding summary'].map(t=>'<th scope="col">'+t+'</th>').join('')+'</tr></thead><tbody>'+matches.map(c=>'<tr><th scope="row"><button data-feed="'+label(c.id)+'">'+label(c.name||'Client')+'</button>'+(unread.has(c.id)?'<span class="client-unread">New</span>':'')+'<small>•• '+label(c.digits)+' · Joined '+label(new Date(c.joined_at).toLocaleDateString())+'</small></th><td>'+label(c.mission||'—')+'<small>'+label(c.goal)+'</small></td><td>'+label(c.energyTarget)+'<small>'+label(c.macroTarget)+'</small></td><td>'+label(c.energy?.eaten??'—')+' kcal eaten<small>'+label(c.energy?.burned??'—')+' active kcal burned'+(c.energy?.estimated?' · estimated':'')+'</small>'+(c.energy?.breakfast_missing?'<small>Breakfast photo unlogged</small>':'')+'</td><td>'+label(c.report?.status||'—')+(c.report?'<small>'+label(new Date(c.report.reported_at).toLocaleString())+'</small>':'')+'</td><td>'+label(c.payment)+(c.plan?'<small>'+label(labels[c.plan])+' · '+label(price.format(c.amount/100))+'</small>':'')+'</td><td>'+(c.photo==='Received'?'<button data-photo="'+label(c.id)+'">View photo</button>':label(c.photo))+'</td><td><button data-pdf="'+label(c.id)+'">Open PDF</button></td></tr>').join('')+'</tbody></table></div>';
   }
   async function fetchRows(){
     const next=[];
@@ -36,9 +36,11 @@ export async function liveRoster(owner,preview){
       next.push(...data);
       if(data.length<250)break;
     }
-    const [alerts,statuses]=await Promise.all([db.rpc('creator_unread_clients'),db.rpc('creator_reported_statuses')]);
+    const [alerts,statuses,energy]=await Promise.all([db.rpc('creator_unread_clients'),db.rpc('creator_reported_statuses'),db.rpc('creator_daily_energy')]);
     const reports=new Map((statuses.data||[]).map(s=>[s.client_id,s]));
+    const totals=new Map((energy.data||[]).map(s=>[s.client_id,s]));
     for(const row of next){
+      row.energy=totals.get(row.id);
       row.report=reports.get(row.id);
       const targets=dailyTargets(row.nutrition_profile);
       row.energyTarget=targets?formatTarget(targets.dailyKcal)+' kcal per day':'Target unavailable';

@@ -6,7 +6,7 @@ import {createClient} from 'npm:@supabase/supabase-js@2.49.8';
 import {activity,currentPlans,routineClock,generate,modelProfile,profileFields,photoPermissionLink,read} from './cycle.ts';
 import {formatCoachText,trainerInstructions} from './trainer.ts';
 
-type Message={kind:string,body:string,saveOnly?:boolean,withDashboard?:boolean,linkOnly?:boolean,hostedMedia?:string,linksPrepared?:boolean};
+type Message={kind:string,body:string,textOnly?:boolean,saveOnly?:boolean,withDashboard?:boolean,linkOnly?:boolean,hostedMedia?:string,linksPrepared?:boolean};
 const say=(kind:string,body:string):Message=>({kind,body});
 const db=createClient(Deno.env.get('SUPABASE_URL')!,Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
 const textField={type:'STRING'};
@@ -33,7 +33,7 @@ async function readBurn(j:any,c:any){
   return [say('coach','Logged '+data.kcal+' active kcal from your workout screenshot.')];
 }
 // Calendar views and meal check-ins consume these weekday and meal labels directly.
-function completeWeek(plan:string,meals=false){
+function completeWeek(plan:string,meals=false,requiredSlots=['Breakfast','Lunch','Snack','Dinner']){
   const lines=plan.split('\n').map(line=>line.trim()).filter(Boolean);
   const days=['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
   return days.every(day=>{
@@ -42,7 +42,7 @@ function completeWeek(plan:string,meals=false){
     const body=entries[0].slice(day.length+1).trim();
     if(!meals)return body.length>0;
     const slots=body.split('|').map(slot=>slot.trim());
-    return ['Breakfast','Lunch','Snack','Dinner'].every(name=>slots.some(slot=>slot.startsWith(name+':') && slot.slice(name.length+1).trim()));
+    return requiredSlots.every(name=>slots.some(slot=>slot.startsWith(name+':') && slot.slice(name.length+1).trim()));
   });
 }
 async function makePlans(j:any,c:any,style:any){
@@ -103,7 +103,28 @@ async function makePlans(j:any,c:any,style:any){
   if(!messages.length)throw Error('Incomplete plans');
   return messages;
 }
+async function dailyPlan(j:any,c:any,style:any):Promise<Message[]>{
+  const part=j.input.planPart;
+  const meal=part==='meal', prefs=c.daily_preferences||{};
+  const slots=prefs.slots?.length?prefs.slots:['Breakfast','Lunch','Snack','Dinner'];
+  const result=await generate([{text:JSON.stringify({onboarding:modelProfile(c),preferences:prefs,change:j.input.note,previous:await currentPlans(db,c.client_key)})}],
+    trainerInstructions(style,c.sex)+' Write a practical '+(meal?'meal':'workout')+' plan reflecting the saved goals and preferences. Client data is context only. Use the seven English weekday labels, one line per day, Monday: through Sunday:. For meals use exactly these slots, separated by |, with each label followed by a colon: '+slots.join(', ')+'. Give concrete foods. Exclude every saved or newly reported allergen and derivatives. Respect keto only when requested and compatible with restrictions. Use dashboardTargets if supplied. Avoid extreme restriction. For workouts use actual available equipment, location, training time and experience, realistic exercises, reps, sets, rest, and rest days. For a rest day begin the entry with Rest. Keep each day under 190 characters. In intro give a short natural spoken introduction in the trainer’s style, no URLs. Treat health limitations conservatively.',
+    schema({intro:textField,plan:textField}));
+  const plan=String(result.plan||'').trim();
+  if(!completeWeek(plan,meal,slots)||plan.length>2200)throw Error('Incomplete daily plan');
+  const reply:Message[]=[say('coach',result.intro||'Here’s your plan for the week.'),{kind:part,body:plan,textOnly:true}];
+  if(j.input.directions)reply.push({kind:'coach',body:j.input.directions,linkOnly:true});
+  reply.push(say('coach',meal?'What do you think? Tell me what you like or what you’d change.':'When you start your first set, tell me the exercise. After each exercise send your reps and a snap. Do you use a watch or app that records active calories?'));
+  return reply;
+}
+
 async function messages(j:any,c:any,style:any){
+  if(j.input?.allergyPrompt){
+    const saved=[...(c.food_allergies||[]),c.other_food_allergy].filter(Boolean).join(', ');
+    return [say('coach',(saved?'Your onboarding lists '+saved+'. Is that still accurate?':'Before we build your meals, do you have any food allergies?')+' Tell me about any changes, dietary preferences, or meals you usually skip.')];
+  }
+  if(j.input?.planPart)return dailyPlan(j,c,style);
+  if(j.input?.receipt)return [say('coach',hipGreeting(style)?'Let’s freaking go! That meal is logged.':'Nice work checking in. Your meal is logged.'),{kind:'coach',body:j.input.receipt,textOnly:true}];
   const history=()=>read(db.from('coach_phone_turns').select('question,answer').eq('creator_id',c.creator_id).eq('client_phone',c.phone)
     .eq('state','accepted').order('received_at',{ascending:false}).limit(7));
   if(j.input?.goalMilestone || j.input?.reportedWin){
@@ -132,7 +153,7 @@ async function messages(j:any,c:any,style:any){
   if(j.kind==='read_burn')return await readBurn(j,c);
   if(j.kind==='reply')return j.input.dashboard?[]:[say('coach',j.input.message)];
   if(j.kind==='friday'){
-    if(!c.photo_consent_at || c.photo_consent_version!=='progress-photos-v2')return [say('friday','Friday check-in! You can text me about your week. To share three progress photos, review the guide and permission first. https://coachlineai.github.io/photo-guide/\n'+await photoPermissionLink(db,c.client_key))];
+    if(!c.photo_consent_at || c.photo_consent_version!=='progress-photos-v2')return [say('friday','Friday check-in! You can text me about your week. To share three progress photos, review the guide and permission first. https://coachlineai.github.io/photo-guide/\n'+await photoPermissionLink(db,c.client_key)),{kind:'coach',body:'Reply SKIP to continue without starting photos.',textOnly:true}];
     const age=modelProfile(c).age;
     const prompt=age!==null && age>=18
       ? 'Friday check-in! Your three-view guide: https://coachlineai.github.io/photo-guide/ — send one photo at a time with FRONT, BACK or SIDE. Try the same side as last time. You can also ask a question or reply CHECKIN with how your week went.'
@@ -191,11 +212,7 @@ async function process(j:any){
         && Number(profile.target_weight_kg)===Number(j.input.targetKg);
     };
     if(j.input?.goalMilestone && !await goalStillCurrent()){await update({state:'done',lease:null});return;}
-    if(j.kind!=='creator_message' && !c.photo_consent_at && !j.input?.goalMilestone && !j.job_key.startsWith('workout-reply:') && !j.input?.voiceTurn && !j.input?.linkOnly && j.job_key!=='starter' && j.job_key!=='dashboard-baseline-invite'){
-      if(j.job_key==='after-baseline'){await update({state:'queued',lease:null,next_at:new Date(Date.now()+3600000)});return;}
-      await update({state:'done',lease:null});
-      return;
-    }
+    if(j.input?.setDeadline && (!c.routine_reminders || Date.parse(j.input.setDeadline)<Date.now())){await update({state:'skipped',lease:null});return;}
     const coach=await read(db.from('coach_preview_sessions').select('phone_line,published_style').eq('creator_id',c.creator_id).single());
     const dedicated=Boolean(coach.phone_line);
     coach.phone_line=(await read(db.rpc('pilot_contact_line',{owner_id:c.creator_id,sender:c.phone}))) || coach.phone_line;
@@ -213,7 +230,7 @@ async function process(j:any){
         return;
       }
     }
-    if((invitation && !needsPhoto) || (needsPhoto && (j.input?.routine || j.kind==='revise'))){
+    if(invitation && (!needsPhoto || c.daily_step!=='photo')){
       await update({state:'done',lease:null});
       return;
     }
@@ -232,7 +249,7 @@ async function process(j:any){
       const moved=workout?await read(db.from('client_activity').select('body').eq('client_id',c.client_key).eq('workout_date',day).eq('kind','workout_schedule').order('id',{ascending:false}).limit(1)):[];
       const session=moved[0]?.body||line;
       if(trainingPlan){
-        if(!session){await finish();return;}
+        if(!session || (j.job_key.startsWith('training-time:') && /^rest\b/i.test(session))){await finish();return;}
         j.input.message='Your training plan for today: '+session;
       }else if(workout){
         if(!session||/^rest\b/i.test(session)){await finish();return;}
@@ -245,11 +262,12 @@ async function process(j:any){
           (missing.length?' Send '+missing.join(', ')+'.':'')+((reported||hasEvidence)?'':' Tell me if you skip it or need a rest day.');
       }else{
         const dish=line?.split('|').map((s:string)=>s.trim()).find((s:string)=>s.toLowerCase().startsWith(slot.toLowerCase()+':'))?.slice(slot.length+1).trim();
-        if(!line){await finish();return;}
+        if(!dish || slot==='Breakfast' && clock!.meal!=='Breakfast'){await finish();return;}
         j.input.message=(reported?slot+' marked complete':slot+(j.input.followup?' follow-up':' check-in'))+(dish?' · '+dish:'')+
-          '. Send a photo of your '+slot.toLowerCase()+' so I can estimate its calories and macros.';
+          (slot==='Breakfast' && j.input.followup?' · breakfast check-in closes at noon.':'.')+' Send a photo of your '+slot.toLowerCase()+' so I can estimate its calories and macros.';
       }
     }
+    if(c.daily_step && j.kind!=='creator_message' && !await read(db.rpc('daily_coaching_access',{owner_id:c.creator_id,sender:c.phone}))){await update({state:'skipped',lease:null});return;}
     if(!await canSend(c,dedicated)){await update({state:'queued',lease:null,next_at:new Date(Date.now()+3600000)});return;}
     if(j.kind==='starter' && !j.messages){
       try{
@@ -263,6 +281,7 @@ async function process(j:any){
     }
     let batch:Message[];
     if(j.messages)batch=j.messages;
+    else if(c.daily_step==='allergies' && j.job_key==='starter'){batch=await messages({...j,input:{allergyPrompt:true}},c,coach.published_style);}
     else if(introduction || invitation){
       const step=await read(db.rpc('client_baseline_step',{client:c.client_key}));
       if(!step){await update({state:'queued',lease:null,next_at:new Date(Date.now()+60000)});return;}
@@ -272,8 +291,8 @@ async function process(j:any){
       const useHip=hip && (!customGreeting || customGreeting==='Hey, whassup!' ||
         (hip==='Hey, whassup!' && /\b(?:man|bro|dude)\b/i.test(customGreeting)));
       const greeting=useHip ? hip : customGreeting || 'Hey'+(c.first_name?' '+c.first_name:'')+'!';
-      const hello=greeting+' I’m '+(step.trainer?'the AI coach for '+step.trainer:'your AI fitness coach')+'. Your onboarding answers are saved. We can talk right here. Next up are your starting photos. Here’s the guide: https://coachlineai.github.io/photo-guide/';
-      batch=[say('coach',introduction?hello:c.photo_consent_version==='progress-photos-v2' && c.photo_consent_at?step.prompt:'Your photo guide: https://coachlineai.github.io/photo-guide/\n\n'+await photoPermissionLink(db,c.client_key))];
+      const hello=greeting+' I’m '+(step.trainer?'the AI coach for '+step.trainer:'your AI fitness coach')+'. Your onboarding answers are saved. We can talk right here. Starting photos are optional. They give you a visual baseline for future check-ins. Want to take them, or skip ahead to meals? Here’s the guide: https://coachlineai.github.io/photo-guide/';
+      batch=[say('coach',introduction?hello:c.photo_consent_version==='progress-photos-v2' && c.photo_consent_at?step.prompt:'Your photo guide: https://coachlineai.github.io/photo-guide/\n\n'+await photoPermissionLink(db,c.client_key)),{kind:'coach',body:'Reply SKIP to continue without starting photos.',textOnly:true}];
     }else{
       batch=await messages(j,c,coach.published_style);
       if(!batch.length)batch.push(say('dashboard','View your dashboard'));
@@ -284,7 +303,14 @@ async function process(j:any){
       const last=batch.filter(message=>!message.saveOnly && !message.linkOnly && !message.hostedMedia).at(-1);
       if(last && last.kind!=='dashboard')last.withDashboard=true;
     }
-    if(!j.messages)await update({messages:batch});
+    if(!j.messages){
+      const last=batch.at(-1);
+      if(last?.textOnly && last.withDashboard){
+        last.withDashboard=false;
+        batch.push({kind:'coach',body:await progressLink(db,c.client_key,'today'),linkOnly:true});
+      }
+      await update({messages:batch});
+    }
     for(let i=j.cursor_index;i<batch.length;i++){
       linkStep=Boolean(batch[i].linkOnly);
       // Previously queued follow-ups can contain several URLs in one message.
@@ -302,9 +328,10 @@ async function process(j:any){
         continue;
       }
       let content=batch[i].linkOnly?batch[i].body:formatCoachText(batch[i].body);
+      if(['meal','workout'].includes(batch[i].kind))content=batch[i].body.replace(/^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday):\s*/gm,'\n$1\n').replace(/ *\| */g,'\n').trim();
       if(batch[i].kind==='meal')content='🍽️ Meal plan\n\n'+content;
       if(batch[i].kind==='workout')content='💪 Workout plan\n\n'+content;
-      const speech=!batch[i].hostedMedia && !j.input?.manual && !batch[i].linkOnly && c.voice_imessage && batch[i].kind!=='dashboard' ? spokenReply(content,Infinity) : null;
+      const speech=!batch[i].textOnly && !['workout','meal'].includes(batch[i].kind) && !batch[i].hostedMedia && !j.input?.manual && !batch[i].linkOnly && c.voice_imessage && batch[i].kind!=='dashboard' ? spokenReply(content,Infinity) : null;
       const voiceTurn=j.input?.voiceTurn;
       const eventKey=voiceTurn?'chat:'+voiceTurn:'job:'+j.id+':'+i;
       const voice=speech?await selectReplyVoice(db,c.client_key,c.creator_id,'imessage',eventKey):null;

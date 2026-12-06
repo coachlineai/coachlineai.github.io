@@ -31,11 +31,11 @@ async function runStarter(saved,sex='Male',style={},incomplete=false){
   const result=await handler(new Request('https://example.invalid',{method:'POST',headers:{'x-worker-token':'fixture'}}));
   assert.equal(indicators[0].state,"start");assert.equal(indicators[0].from_number,"test-line");assert.equal(result.status,204);return {requests,plans,deliveries,stored};
 }
-test('adult introduction uses the assigned trainer and sends no plans before the baseline',async()=>{
+test('adult introduction explains optional photos and sends SKIP separately',async()=>{
   const {requests,plans,deliveries,stored}=await runStarter(false);
   assert.deepEqual(plans,[]);assert.deepEqual(requests,[]);
   assert.match(deliveries[0].content,/AI coach for Sam’s trainer/);
-  assert.match(deliveries[0].content,/progress\/#access=test-only/);assert.doesNotMatch(deliveries[0].content,/PLAN OK/);
+  assert.match(deliveries[0].content,/photos are optional/);assert.match(deliveries[1].content,/Reply SKIP/);assert.match(deliveries[2].content,/progress\/#access=test-only/);assert.doesNotMatch(deliveries[0].content,/PLAN OK/);
   assert.equal(stored.at(-1).state,'done');
 });
 test('saved baseline releases the profile-based meal and workout walkthrough',async()=>{

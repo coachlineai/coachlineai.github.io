@@ -1,5 +1,5 @@
 import {repeatOpenerInstruction} from '../supabase/functions/_shared/personality.ts';
-import {startingPhotoReminder} from '../supabase/functions/_shared/follow-through.ts';
+import {mealPhotoSlot,startingPhotoReminder} from '../supabase/functions/_shared/follow-through.ts';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {stripTypeScriptTypes} from 'node:module';
@@ -22,7 +22,7 @@ async function greeting({canSpeak=true,pilot=true,voice=false,direct=false,seen=
   const db={
     storage:{from(){return {async upload(path){calls.push(path);return {error:uploadFails?'upload failed':null}},async info(){return {error:'missing'}}}}},
     from(table){
-      const q={select(){return q},eq(){return q},is(){return q},update(values){if(values.photo_saved_at)calls.push('saved photo');return q},
+      const q={gte(){return q},order(){return q},in(){return q},limit(){return {data:[]}},select(){return q},eq(){return q},is(){return q},update(values){if(values.photo_saved_at)calls.push('saved photo');return q},
         maybeSingle(){return {data:table==='creator_elevenlabs_voices'?{voice_id:voice?'fixture':null}:table==='coaching_jobs'?{state:starterState,attempts:0,next_at:new Date().toISOString()}:{creator_id:'gateway',phone_line:line}}},
         single(){return {data:table==='coach_client_intake'?{client_key:'client',creator_id:'enrolled-trainer',first_name:'Keith',photo_consent_version:photoConsent?'progress-photos-v2':null,photo_consent_at:photoConsent?'accepted':null,coaching_paused:false,completed_at:new Date().toISOString(),coaching_processing_consent_at:'test'}:{published_style:{}}}}
       };
@@ -35,7 +35,7 @@ async function greeting({canSpeak=true,pilot=true,voice=false,direct=false,seen=
         attributed_client_message_gate:{stage,age:baseline?30:undefined,ready:true,first:true,invite:'example'}}[name]};
     }
   };
-  const ctx=vm.createContext({repeatOpenerInstruction,crypto,renderVoiceNote:async(v,script)=>{spoken.push(script);return 'https://example.com/AudioMessage.caf'},isVoiceAttachment,selectReplyVoice:async()=>null,startingPhotoReminder,captureCycle:async()=>false,activity:async()=>{},read:async r=>{const result=await r;if(result.error)throw Error();return result.data},profileFields:'*',modelProfile:()=>({age}),photoPermissionLink:async()=> 'Review photo permission in your onboarding link.',generate:async parts=>parts[0].inlineData?{view:detected,reason:detected==='invalid'?'framing':'ok',facing:'left'}:({message:'Gemini '+JSON.parse(parts[0].text).intent}),createClient:()=>db,Buffer,Response,AbortSignal,console:{warn(){},info(){}},
+  const ctx=vm.createContext({mealPhotoSlot,repeatOpenerInstruction,crypto,renderVoiceNote:async(v,script)=>{spoken.push(script);return 'https://example.com/AudioMessage.caf'},isVoiceAttachment,selectReplyVoice:async()=>null,startingPhotoReminder,captureCycle:async()=>false,activity:async()=>{},read:async r=>{const result=await r;if(result.error)throw Error();return result.data},profileFields:'*',modelProfile:()=>({age}),photoPermissionLink:async()=> 'Review photo permission in your onboarding link.',generate:async parts=>parts[0].inlineData?{view:detected,reason:detected==='invalid'?'framing':'ok',facing:'left'}:({message:'Gemini '+JSON.parse(parts[0].text).intent}),createClient:()=>db,Buffer,Response,AbortSignal,console:{warn(){},info(){}},
     performance:{now:()=>clock},setTimeout:(fn,ms)=>{calls.push('wait '+ms); clock+=ms; fn();},
     pilotTurn:async(db,owner,phone,style,handle,caption,media,send)=>{clock+=processingMs; if(!pilot || content==='done')return false; await send('Your plan'); return true;},
     Deno:{env:{get:()=>undefined},serve:fn=>handle=fn},fetch:async(url,options)=>{

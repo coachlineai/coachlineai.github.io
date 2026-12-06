@@ -15,7 +15,9 @@ function element(tag,text,className){
   return el;
 }
 export async function updateCoachingCounts(){
-  const [{data,error},leads,pilot]=await Promise.all([db.rpc('creator_coaching_counts'),db.rpc('creator_page_leads'),db.rpc('pilot_dashboard_counts')]);
+  const [{data,error},leads,pilot,energy]=await Promise.all([db.rpc('creator_coaching_counts'),db.rpc('creator_page_leads'),db.rpc('pilot_dashboard_counts'),db.rpc('creator_daily_energy')]);
+  const breakfast=document.querySelector('#breakfast-alert');
+  if(breakfast && !energy.error){const count=energy.data.filter(c=>c.breakfast_missing).length;breakfast.hidden=!count;breakfast.textContent='Breakfast photo unlogged · '+count+(count===1?' client':' clients');}
   const leadCount=document.querySelector('#page-leads');
   if(leadCount&&!leads.error){leadCount.textContent=leads.data+' pending page '+(leads.data===1?'lead':'leads');leadCount.hidden=false;}
   if(error||!data)return;

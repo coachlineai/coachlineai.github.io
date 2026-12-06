@@ -35,7 +35,7 @@ $('#menu').onclick=()=>$('#menu').setAttribute('aria-expanded',String(document.b
 document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>go(b.dataset.tab));
 function rows(kind,day){return data.events.filter(e=>e.kind===kind&&(!day||eventDay(e)===day));}
 function daily(view){
- const day=today(), meals=rows('meal_log',day),burn=rows('burn',day);
+ const day=today(), meals=rows('meal_log',day),burn=[...rows('burn',day),...rows('burn_estimate',day)];
  const nutrition=data.profile&&dailyTargets({...data.profile,goal:data.goal});
  const targets=nutrition?.dailyKcal||[],macros=nutrition?.macroGrams||[];
  const show=!!nutrition;
@@ -44,6 +44,7 @@ function daily(view){
  const eaten=meals.reduce((sum,e)=>sum+e.kcal,0);
  const hero=el(box,'div',null,'calorie-line');
  const number=el(hero,'div');el(number,'small','Calories eaten');el(number,'strong',eaten.toLocaleString());el(number,'span',show?'of '+formatTarget(targets)+' kcal target':'kcal logged');
+ const active=el(hero,'div');el(active,'small','Calories burned');el(active,'strong',burn.length?burn.reduce((sum,e)=>sum+Number(e.kcal||0),0).toLocaleString():'—');el(active,'span',burn.some(e=>e.kind==='burn_estimate')?'Active kcal · includes estimate':'Active kcal logged');
  const baseTarget=targets[0];
  if(show){const ring=el(hero,'div',null,'kcal-ring');ring.style.setProperty('--fill',Math.min(100,eaten/baseTarget*100)+'%');ring.setAttribute('aria-hidden','true');el(ring,'b','kcal');}
  const g=el(box,'div',null,'macro-cards');
@@ -51,7 +52,7 @@ function daily(view){
   const tile=el(g,'div',null,'macro '+k), value=meals.reduce((sum,e)=>sum+Number(e.macros?.[k]||0),0);
   el(tile,'small',label);el(tile,'strong',Number(value.toFixed(1))+' g');if(macros.length)el(tile,'span','of '+formatTarget(macros.map(row=>row[k]))+' g');
  }
- el(box,'p',meals.length+' meals logged · '+burn.reduce((sum,e)=>sum+e.kcal,0).toLocaleString()+' active kcal logged','nutri-footer');
+ el(box,'p',meals.length+' meals logged','nutri-footer');
 }
 const days=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
 const slots=[['Breakfast','Morning'],['Lunch','Midday'],['Snack','Afternoon'],['Dinner','Evening']];
@@ -78,6 +79,11 @@ function routine(view,day,scope='All'){
  function task(label,detail,checked){
   const row=el(box,'div',null,'routine-row');
   const copy=el(row,'div');el(copy,'strong',label);if(detail)el(copy,'small',detail);
+  if(label!=='Workout'){
+    const status=el(row,'span',checked?'✓ Logged':'—','muted');
+    status.setAttribute('aria-label',checked?label+' logged':label+' not logged');
+    return;
+  }
   const button=btn(row,checked?'✓ Done':'Mark done',async()=>{
    button.disabled=true;
    try{
@@ -90,13 +96,14 @@ function routine(view,day,scope='All'){
  }
  if(scope!=='Workouts')for(const [slot,period] of slots){
   const item=meal.split('|').map(x=>x.trim()).find(x=>x.toLowerCase().startsWith(slot.toLowerCase()+':'));
+  if(meal && !item)continue;
   task(slot,period+(item?' · '+item.slice(slot.length+1).trim():''),rows('meal_done',day).some(e=>e.body===slot)||rows('meal_log',day).some(e=>e.macros?.slot===slot));
  }
  if(scope!=='Meals'){
   const checked=rows('workout_done',day).length>0||rows('burn',day).length>0;
   const restDay=/^rest\b/i.test(workout||'');
   if(restDay)el(box,'p',workout);
-  else if(workout||checked)task('Workout',workout,checked);
+  else if(workout||checked)task('Workout',[data.trainingTime,workout].filter(Boolean).join(' · '),checked);
   else el(box,'p','Your training session will appear here when your coach shares a plan.','muted');
   const sessions=workoutSessions(data.events,day,eventDay);
   sessions.forEach((session,index)=>{
