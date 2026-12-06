@@ -44,18 +44,21 @@ export async function liveRoster(owner,preview){
   function clientCell(c){
     const name=c.name||'Client';
     const initials=name.trim().split(/\s+/).slice(0,2).map(part=>Array.from(part)[0]).join('');
-    return `<th scope="row"><div class="roster-identity"><span class="roster-avatar" aria-hidden="true">${label(initials)}</span><div><button data-feed="${label(c.id)}">${label(name)}</button>${unread.has(c.id)?'<span class="client-unread">New</span>':''}<small>•• ${label(c.digits)} · Joined ${label(new Date(c.joined_at).toLocaleDateString())}</small></div></div></th>`;
+    const identity=c.onboarding_completed_at?`<button data-feed="${label(c.id)}">${label(name)}</button>`:`<b>${label(name)}</b>`;
+    return `<th scope="row"><div class="roster-identity"><span class="roster-avatar" aria-hidden="true">${label(initials)}</span><div>${identity}${unread.has(c.id)?'<span class="client-unread">New</span>':''}<small>•• ${label(c.digits)} · ${c.onboarding_completed_at?'Joined':'Invited'} ${label(new Date(c.joined_at).toLocaleDateString())}</small></div></div></th>`;
   }
   const cell=(title,html)=>`<td data-label="${title}">${html}</td>`;
   function overviewCells(c){
     const tone=({'Paid':'paid','Awaiting payment':'pending','Sandbox payment':'sandbox'})[c.payment]||'neutral';
     const statusText=c.payment==='Awaiting payment'?'Pending':c.payment==='Sandbox payment'?'Sandbox':c.payment;
     const plan=c.plan?`<small>${label(labels[c.plan])} · ${label(price.format(c.amount/100))}</small>`:'';
+    const pdf=c.onboarding_completed_at?`<button data-pdf="${label(c.id)}">Open PDF</button>`:
+      '<button disabled aria-label="Open PDF unavailable until onboarding is complete">Open PDF</button><small>Onboarding incomplete</small>';
     const activity=c.report?`${label(c.report.status)}<small>${label(new Date(c.report.reported_at).toLocaleString())}</small>`:'—';
     const photo=c.photo==='Received'?`<button data-photo="${label(c.id)}">View photo</button>`:label(c.photo||'—');
     return cell('Coaching goal',label(c.mission||'—')+'<small>'+label(c.goal)+'</small>')+
-      cell('Latest activity',activity)+cell('Payment',`<span class="payment-tag ${tone}" title="${label(c.payment)}">${label(statusText)}</span>${plan}`)+
-      cell('Before photos',photo)+cell('Onboarding',`<button data-pdf="${label(c.id)}">Open PDF</button>`);
+      cell('Latest activity',activity)+cell('Payment',c.payment?`<span class="payment-tag ${tone}" title="${label(c.payment)}">${label(statusText)}</span>${plan}`:'—')+
+      cell('Before photos',photo)+cell('Onboarding',pdf);
   }
   function nutritionCells(c){
     const eaten=c.energy?.eaten,burned=c.energy?.burned;
@@ -80,7 +83,7 @@ export async function liveRoster(owner,preview){
   async function fetchRows(){
     const next=[];
     for(let start=0;;start+=250){
-      const {data,error}=await db.rpc('creator_client_roster_with_nutrition').order('joined_at',{ascending:false}).order('id').range(start,start+249);
+      const {data,error}=await db.rpc('creator_onboarding_roster').order('joined_at',{ascending:false}).order('id').range(start,start+249);
       if(run!==generation)return;
       if(error)throw error;
       next.push(...data);
@@ -118,9 +121,14 @@ export async function liveRoster(owner,preview){
     const id=b.dataset.feed||b.dataset.pdf||b.dataset.photo,client=rows.find(c=>c.id===id);if(!client)return;
     if(b.dataset.feed){await openCoachingFeed(client);return;}
     const isPdf=Boolean(b.dataset.pdf);
+    if(isPdf&&!client.onboarding_completed_at)return;
     const dialog=document.querySelector('#panel').closest('dialog');
     const panel=dialog.querySelector('#panel');
     dialog.querySelector('#panelTitle').textContent=(isPdf?'Onboarding summary':'Before photo')+' · '+client.name;
+    if(isPdf){
+      dialog.classList.add('onboarding-report-dialog');
+      dialog.addEventListener('close',()=>dialog.classList.remove('onboarding-report-dialog'),{once:true});
+    }
     const loading=document.createElement('p');loading.textContent='Loading…';panel.replaceChildren(loading);dialog.showModal();
     try{
       let blob;

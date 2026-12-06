@@ -158,3 +158,9 @@ main h1 { font-size: clamp(28px,2.5vw,38px); line-height: 1.14; letter-spacing: 
   .workspace-path { gap: 7px; }
   .client-heading h1 { font-size: 29px; }
 }
+
+#clients-view .registered-clients button:disabled {
+  color: #767584; cursor: default; text-decoration: none; filter: none;
+}
+.onboarding-report-dialog { width: min(820px, 95vw); }
+.onboarding-report-dialog .client-file { height: min(72vh, 900px); }
