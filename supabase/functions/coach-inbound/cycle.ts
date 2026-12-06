@@ -1,3 +1,4 @@
+import {gymConversation} from './gym-locations.ts';
 import {workoutReport,workoutFollowup,dayInLogRange} from './workout-log.ts';
 import {coachingNutrition} from '../_shared/nutrition.js';
 export const consentCopy='Want personalized plans and weekly check-ins? Google Gemini processes your questionnaire and any voice notes, check-in photos or workout screenshots you share. Your trainer can read your messages and voice note transcripts and see your uploads. On iMessage, ElevenLabs can turn my replies into your coach’s AI voice. Reply COACH ON to agree or COACH OFF anytime to turn this off.';
@@ -9,6 +10,7 @@ export function modelProfile(row:any){
   const today=new Date().toISOString().slice(0,10);
   const age=birth_date?Number(today.slice(0,4))-Number(birth_date.slice(0,4))-Number(today.slice(5)<birth_date.slice(5)):null;
   if(age===null || age<18)for(const k of ['target_weight_kg','weekly_pace_lb','weight_kg','height_cm'])delete answers[k];
+  if(answers.daily_preferences){const {gymLookup,...preferences}=answers.daily_preferences;answers.daily_preferences=preferences;}
   return {...answers,age,...(age!==null && age>=18 && row.weight_kg && row.height_cm ? {dashboardTargets:coachingNutrition(row)} : {})};
 }
 export function routineClock(zone: string | null, now = new Date()) {
@@ -71,13 +73,31 @@ export async function job(db:Database,id:string,key:string,kind:string,input:any
 const weekMs=7*86400000;
 async function dailyConversation(db:Database,c:any,text:string,handle:string,receivedAt=Date.now(),waitNoticeSent=false){
   const step=c.daily_step;
-  if(!step || !text || step.endsWith('_pending'))return false;
+  if(!step || !text)return false;
   const advance=(next:string,preferences:any,payload:any)=>read(db.rpc('advance_daily_coaching',{
     member:c.client_key,expected:step,next_step:next,message_key:handle,preferences,payload:{...payload,replyReceivedAt:receivedAt,waitNoticeSent}
   }));
-  if(step==='photo'){
-    if(/^(?:skip(?: the)?(?: photos?| guide)?|later|not now)[.! ]*$/i.test(text)||/\b(?:ready for|want|start|give me) (?:a |the |my )?meal plan\b/i.test(text))
-      return advance('allergies',{},{allergyPrompt:true,skipPhoto:true});
+  const gym=await gymConversation(text,c.daily_preferences,step,generate,undefined,async()=>{
+    const turns=await read(db.from('coach_phone_turns').select('question,answer').eq('creator_id',c.creator_id)
+      .eq('client_phone',c.phone).eq('state','accepted').order('received_at',{ascending:false}).limit(3));
+    return turns.filter((t:any)=>/gym|location|address|branch|landmark|gimnasio|salle de sport/i.test(t.question+' '+t.answer))
+      .map((t:any)=>({question:t.question?.slice(0,320),answer:t.answer?.replace(/https?:\/\/\S+/g,'').slice(0,320)}));
+  });
+  if(gym){
+    const {preferences,...delivery}=gym;
+    if(preferences.gymLookup)Object.assign(preferences.gymLookup,{revision:handle});
+    const routed=c.daily_preferences?.gymLookup?.phase==='origin' && preferences.gymLookup===null;
+    const beginWorkout=routed && step==='training_setup' && c.photo_saved_at && c.daily_preferences?.trainingTime;
+    const recorded=await advance(beginWorkout?'workout_pending':step,preferences,{...delivery,gymTurn:true,
+      priorGymRevision:c.daily_preferences?.gymLookup?.revision||'',...(beginWorkout?{planPart:'workout'}:{}),
+      ...(routed && step==='training_setup' && !c.daily_preferences?.trainingTime?{askTrainingTime:true}:{})});
+    if(!recorded)throw Error('Gym conversation changed before delivery');
+    return true;
+  }
+  if(step.endsWith('_pending'))return false;
+  if(!c.photo_saved_at || step==='photo'){
+    if(/^(?:skip(?: the)?(?: photos?| guide)?|later|not now)[.! ]*$/i.test(text))
+      return advance(step,{},{message:'We can keep chatting. Your starting photos are required before I build your plans.'});
     return false;
   }
   if(step==='allergies' && /\b(?:ready for|start|want|give me) (?:a |the |my )?meal plan\b/i.test(text))return advance(step,{},{allergyPrompt:true});
@@ -129,14 +149,7 @@ async function dailyConversation(db:Database,c:any,text:string,handle:string,rec
   if(step==='training_setup'){
     const p={...c.daily_preferences,...prefs};
     if(p.place && p.trainingTime && (/home/i.test(p.place)?p.equipment:p.gym)){
-      let directions='';
-      if(p.gym && !/home/i.test(p.place)){
-        const route=new URL('https://www.google.com/maps/dir/');
-        route.searchParams.set('api','1');route.searchParams.set('destination',p.gym);
-        if(result.origin)route.searchParams.set('origin',result.origin);
-        directions=route.href;
-      }
-      return advance('workout_pending',prefs,{planPart:'workout',directions});
+      return advance('workout_pending',prefs,{planPart:'workout'});
     }
   }
   return advance(step,prefs,{message:result.answer||'Tell me a little more so I can get your plan right.'});
@@ -224,12 +237,12 @@ export async function captureCycle(db:Database,c:any,text:string,media:string,ha
     const match=states.find(([,pattern])=>pattern.test(text));
     if(match)await activity(db,id,'status:'+handle,'client_status',match[0]);
   }
-  if((c.photo_saved_at || c.daily_step==='active') && !media && /\b(change|adjust|revise|swap|replace|switch)\b/i.test(text) && /\b(meals?|workouts?|routine|meal prep|training plan)\b/i.test(text)){
+  if(c.photo_saved_at && !media && /\b(change|adjust|revise|swap|replace|switch)\b/i.test(text) && /\b(meals?|workouts?|routine|meal prep|training plan)\b/i.test(text)){
     await activity(db,id,'in:'+handle,'checkin_note',text);
     await enqueue('revise:'+handle,'revise',{note:text});return true;
   }
   const allergy= !media && text.match(/^allergies\s*[:–-]\s*(.{1,300})$/i);
-  if(allergy){
+  if(allergy && c.photo_saved_at){
     await activity(db,id,'in:'+handle,'allergies',allergy[1]);
     await enqueue('allergies:'+handle,'revise',{note:'Client clarified their food allergies: '+allergy[1]});return true;
   }

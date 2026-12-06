@@ -180,16 +180,17 @@ test('a baseline question is answered first and the remaining views match the on
       assert.ok(answer.startsWith(reply));
       assert.match(answer,/back and side starting photos/);
       assert.ok(answer.includes(purpose));
-      assert.equal(r.sent.filter(m=>m.content==='Reply SKIP to continue without starting photos.').length,1);
+      assert.equal(r.sent.filter(m=>m.content==='Reply SKIP to continue without starting photos.').length,0);
       assert.doesNotMatch(answer,/Reply SKIP/);
       assert.doesNotMatch(answer,/front|breakfast/);
     }
   }
 });
-test('a follow-up about the missing photo gets just the answer, while a meal plan can carry the reminder',async()=>{
+test('each voice reply closes with outstanding views even when discussing photos',async()=>{
   for(const voice of [true,false]){
     const photo=await incoming({baseline:true,voice,attached:'',content:'Does the side one have to be today?',lastAnswer:'Please send your side photo.',answer:'Tomorrow works.',addCheckin:false});
-    assert.equal(photo.updates.at(-1).answer,'Tomorrow works.');
+    if(voice)assert.match(photo.speech,/^Tomorrow works\..*back and side/s);
+    else assert.equal(photo.updates.at(-1).answer,'Tomorrow works.');
     assert.ok(!photo.sent.some(m=>m.content?.includes('Reply SKIP')));
     const plan=await incoming({baseline:true,voice,attached:'',content:'Can you give me a meal plan?',answer:'Here is a meal idea.'});
     assert.match(plan.updates.at(-1).answer,/^Here is a meal idea\..*back/is);
@@ -246,7 +247,7 @@ for(const [lang,words,localized] of [['es','¿Puedo caminar hoy?','Sí, puedes c
 }
 
 test('a conversational workout suggestion delivers the spoken intro then the written day and the review question in separate bubbles',async()=>{
- const {sent}=await incoming({voice:true,content:'What am I doing today?',attached:'',answer:'Here’s your session.',dailyLists:[
+ const {sent}=await incoming({menu:true,voice:true,content:'What am I doing today?',attached:'',answer:'Here’s your session.',dailyLists:[
   {title:'Sunday workout',items:['Rows — 3 × 10','Walk — 10 minutes'],approval:'How does that look?'}]});
  assert.ok(sent[0].media_url);
  assert.equal(sent[1].content,'Sunday workout\n\n• Rows — 3 × 10\n• Walk — 10 minutes');
@@ -256,7 +257,7 @@ test('a conversational workout suggestion delivers the spoken intro then the wri
 
 test('a declined plan question queues only its own text bubble',async()=>{
   const approval='Want to swap any of those meals?';
-  const {writes,sent}=await incoming({voice:true,content:'Show me my meals.',attached:'',answer:'Here’s today’s lineup.',declineContent:approval,
+  const {writes,sent}=await incoming({menu:true,voice:true,content:'Show me my meals.',attached:'',answer:'Here’s today’s lineup.',declineContent:approval,
     dailyLists:[{title:'Meals today',items:['Lunch — rice and beans'],approval}]});
   assert.equal(sent.length,3);
   const pending=writes.find(([table])=>table==='coaching_jobs')?.[1];

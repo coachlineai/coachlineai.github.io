@@ -127,6 +127,15 @@ async function dailyPlan(j:any,c:any,style:any):Promise<Message[]>{
 }
 
 async function messages(j:any,c:any,style:any){
+  if(j.input?.gymTurn){
+    const batch:Message[]=[];
+    if(j.input.message)batch.push(say('coach',j.input.message));
+    if(j.input.gymText)batch.push({kind:'coach',body:j.input.gymText,textOnly:true});
+    if(j.input.gymLink)batch.push({kind:'coach',body:j.input.gymLink,linkOnly:true});
+    if(j.input.planPart)batch.push(...await dailyPlan(j,c,style));
+    else if(j.input.askTrainingTime)batch.push(say('coach',j.input.replyLanguage==='es'?'¿A qué hora te gusta entrenar allí?':j.input.replyLanguage==='fr'?'À quelle heure aimes-tu t’y entraîner ?':'What time do you like to train there?'));
+    return batch;
+  }
   if(j.input?.allergyPrompt){
     const saved=[...(c.food_allergies||[]),c.other_food_allergy].filter(Boolean).join(', ');
     return [say('coach',(saved?'Your onboarding lists '+saved+'. Is that still accurate?':'Before we build your meals, do you have any food allergies?')+' Tell me about any changes, dietary preferences, or meals you usually skip.')];
@@ -178,7 +187,7 @@ async function messages(j:any,c:any,style:any){
   if(j.kind==='read_burn')return await readBurn(j,c);
   if(j.kind==='reply')return j.input.dashboard?[]:[say('coach',j.input.message)];
   if(j.kind==='friday'){
-    if(!c.photo_consent_at || c.photo_consent_version!=='progress-photos-v2')return [say('friday','Friday check-in! You can text me about your week. To share three progress photos, review the guide and permission first. https://coachlineai.github.io/photo-guide/\n'+await photoPermissionLink(db,c.client_key)),{kind:'coach',body:'Reply SKIP to continue without starting photos.',textOnly:true}];
+    if(!c.photo_consent_at || c.photo_consent_version!=='progress-photos-v2')return [say('friday','Friday check-in! You can text me about your week. To share three progress photos, review the guide and permission first. https://coachlineai.github.io/photo-guide/\n'+await photoPermissionLink(db,c.client_key))];
     const age=modelProfile(c).age;
     const prompt=age!==null && age>=18
       ? 'Friday check-in! Your three-view guide: https://coachlineai.github.io/photo-guide/ — send one photo at a time with FRONT, BACK or SIDE. Try the same side as last time. You can also ask a question or reply CHECKIN with how your week went.'
@@ -244,6 +253,10 @@ async function process(j:any){
     coach.phone_line=(await read(db.rpc('pilot_contact_line',{owner_id:c.creator_id,sender:c.phone}))) || coach.phone_line;
     if(!coach.phone_line)throw Error('No messaging line');
     const needsPhoto=(modelProfile(c).age ?? 0)>=18 && !c.photo_saved_at;
+    if(needsPhoto && (j.input?.planPart || j.kind==='revise' || j.input?.dailyList)){
+      await update({state:'queued',lease:null,next_at:new Date(Date.now()+86400000)});
+      return;
+    }
     const invitation=j.job_key==='dashboard-baseline-invite';
     const introduction=(needsPhoto || !c.photo_consent_at) && j.job_key==='starter';
     const dashboardWorkout='workout-reply:dashboard:';
@@ -328,7 +341,7 @@ async function process(j:any){
     }
     let batch:Message[];
     if(j.messages)batch=j.messages;
-    else if(c.daily_step==='allergies' && j.job_key==='starter'){batch=await messages({...j,input:{allergyPrompt:true}},c,coach.published_style);}
+    else if(c.photo_saved_at && c.daily_step==='allergies' && j.job_key==='starter'){batch=await messages({...j,input:{allergyPrompt:true}},c,coach.published_style);}
     else if(introduction || invitation){
       const step=await read(db.rpc('client_baseline_step',{client:c.client_key}));
       if(!step){await update({state:'queued',lease:null,next_at:new Date(Date.now()+60000)});return;}
@@ -338,12 +351,12 @@ async function process(j:any){
       const useHip=hip && (!customGreeting || customGreeting==='Hey, whassup!' ||
         (hip==='Hey, whassup!' && /\b(?:man|bro|dude)\b/i.test(customGreeting)));
       const greeting=useHip ? hip : customGreeting || 'Hey'+(c.first_name?' '+c.first_name:'')+'!';
-      const hello=greeting+' I’m '+(step.trainer?'the AI coach for '+step.trainer:'your AI fitness coach')+'. Your onboarding answers are saved. We can talk right here. Starting photos are optional. They give you a visual baseline for future check-ins. Want to take them, or skip ahead to meals? Here’s the guide: https://coachlineai.github.io/photo-guide/';
-      batch=[say('coach',introduction?hello:c.photo_consent_version==='progress-photos-v2' && c.photo_consent_at?step.prompt:'Your photo guide: https://coachlineai.github.io/photo-guide/\n\n'+await photoPermissionLink(db,c.client_key)),{kind:'coach',body:'Reply SKIP to continue without starting photos.',textOnly:true}];
+      const hello=greeting+' I’m '+(step.trainer?'the AI coach for '+step.trainer:'your AI fitness coach')+'. Your onboarding answers are saved. We can talk right here. Your starting photos are required before we build your meal and workout plans. You can ask me questions along the way. Here’s the guide: https://coachlineai.github.io/photo-guide/';
+      batch=[say('coach',introduction?hello:c.photo_consent_version==='progress-photos-v2' && c.photo_consent_at?step.prompt:'Your photo guide: https://coachlineai.github.io/photo-guide/\n\n'+await photoPermissionLink(db,c.client_key))];
     }else{
       batch=await messages(j,c,coach.published_style);
       if(!batch.length)batch.push(say('dashboard','View your dashboard'));
-      else if(!batch.at(-1)?.linkOnly && !j.input?.goalMilestone && !j.input?.reportedWin)batch[batch.length-1].withDashboard=true;
+      else if(!j.input?.gymTurn && !batch.at(-1)?.linkOnly && !j.input?.goalMilestone && !j.input?.reportedWin)batch[batch.length-1].withDashboard=true;
     }
     // Expand the unsent suffix before delivery so a retry can resume at the question.
     const remaining=batch.slice(j.cursor_index);
@@ -361,7 +374,7 @@ async function process(j:any){
       batch=[...batch.slice(0,j.cursor_index),...next];
       await update({messages:batch});
     }else if(!j.messages){
-      if(j.kind!=='creator_message' && !j.input?.linkOnly){
+      if(j.kind!=='creator_message' && !j.input?.linkOnly && !j.input?.gymTurn){
         const last=batch.filter(message=>!message.saveOnly && !message.linkOnly && !message.hostedMedia).at(-1);
         if(last && last.kind!=='dashboard')last.withDashboard=true;
       }
@@ -404,7 +417,7 @@ async function process(j:any){
         await update({state:'done',lease:null});return;
       }
       if(i===0)reservedVoice=voice;
-      const note=voice && speech && await prepareVoiceNote(db,c.client_key,c.creator_id,voice,speech.script || (speech.links?'Here’s the link you asked for.':''),generate,j.input?.replyLanguage);
+      const note=voice && speech && await prepareVoiceNote(db,c.client_key,c.creator_id,voice,speech.script || (speech.links?'Here’s the link you asked for.':''),generate,j.input?.replyLanguage,j.kind!=='creator_message' && needsPhoto && !!(c.photo_consent_at||c.photo_skipped_at) && !j.input?.suppressPhotoReminder);
       if(voice && !note)throw Error('Retry audio preparation');
       async function textContent(){
         if(batch[i].withDashboard && !content.includes('coachlineai.github.io/progress/'))return content+'\n\nView your dashboard: '+await progressLink(db,c.client_key,'today');

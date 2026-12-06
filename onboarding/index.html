@@ -390,7 +390,7 @@ const steps=[
  ['Which food allergies should your coach plan around?','Select all that apply. You can add a food that isn’t listed.',[]],
  ['What would you most like to accomplish?','Choose what matters most to you day to day.',motivations.map((v,i)=>[v,['🥗','☀️','💪','🧘'][i]] )],
  ['Your plan preview','',[]],
- ['Progress photos','Starting photos are optional. They give you a visual baseline for comparing progress. Your coach will text you an illustrated guide after your introduction. You can ask questions while the set is pending.',[]]
+ ['Progress photos','Your front, back and side photos are required before your coach builds your meal and workout plans. Your coach will text you an illustrated guide after your introduction. You can ask questions while the set is pending.',[]]
 ];
 const answers=['','','','','','','','continue','height','weight','','','','confirm','pace','features','','','','','','preview'];let index=reviewOnly?consentStep:3,busy=false,blocked=false,commitBirthday;
 function fadeInStep() {
@@ -421,6 +421,7 @@ function render(){
  fields.classList.toggle('referrals',index===4);
  if(index===3)commitBirthday=birthday(fields);
  if(index===consentStep){
+   if(answers[index]!=='progress-photos-v2')answers[index]='';
    const label=document.createElement('label');label.className='option';
    const box=document.createElement('input');box.type='checkbox';box.checked=answers[consentStep]==='progress-photos-v2';
    const copy=document.createElement('span');
@@ -428,8 +429,6 @@ function render(){
    box.onchange=()=>{answers[consentStep]=box.checked?'progress-photos-v2':'';$('form .next').disabled=!box.checked;};
    label.append(box,copy);fields.append(label);
    if(!reviewOnly){
-     const skip=document.createElement('button');skip.type='button';skip.textContent='Continue without starting photos';
-     skip.onclick=()=>{answers[consentStep]='skip-photos';$('form .next').disabled=false;$('form').requestSubmit();};fields.append(skip);
      const reminders=document.createElement('label'),opt=document.createElement('input');
      opt.type='checkbox';opt.checked=dailyReminderOptIn;opt.onchange=()=>{dailyReminderOptIn=opt.checked;};
      reminders.append(opt,document.createTextNode('Text me daily meal and workout check-ins, including a follow-up for missing logs. I can turn these off in my dashboard.'));
@@ -486,7 +485,7 @@ $('form').onsubmit=async event=>{
  if(reviewing){location.assign('../plans.html#'+(ticket?'intake='+encodeURIComponent(ticket):'preview'));return;}
  if(blocked||busy)return;
  if(reviewOnly){
-  if(!answers[consentStep])return;
+  if(answers[consentStep]!=='progress-photos-v2')return;
   busy=true;$('form .next').disabled=true;
   try{
    const r=await fetch(endpoint+'accept_intake_photos',{method:'POST',headers,body:JSON.stringify({ticket,accept_version:answers[consentStep]})});

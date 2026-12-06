@@ -14,6 +14,7 @@ test('voice replies upload a native CAF and verify the served bytes before deliv
     if(name==='reserve_client_reply_voice'){
       assert.equal(args.event_key,'chat:inbound-id');return {data:consent?'authors-voice':null};
     }
+    if(name==='required_starting_views')return {data:['side']};
     assert.equal(name,'client_elevenlabs_voice');
     assert.deepEqual(args,{client:'client',owner_id:'trainer'});
     return {data:consent?'authors-voice':null};
@@ -21,7 +22,7 @@ test('voice replies upload a native CAF and verify the served bytes before deliv
   t.mock.method(globalThis,'fetch',async(url,opts)=>{
     if(String(url).startsWith('https://api.elevenlabs.io/')){
       assert.match(url,/authors-voice.*opus_48000_32/);
-      assert.equal(JSON.parse(opts.body).text,'Great work!');
+      assert.equal(JSON.parse(opts.body).text,'Great work! To finish your starting set, send your side photo.');
       assert.equal(JSON.parse(opts.body).voice_settings.stability,0.42);
       speech++;
       if(cancelAfterSpeech)consent=false;

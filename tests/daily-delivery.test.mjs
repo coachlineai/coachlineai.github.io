@@ -164,3 +164,11 @@ test('queued replies send a wait text before slow audio; fast audio and a retry 
   assert.deepEqual(delayed,['Got your message. Give me a moment for the voice note.',...fast]);
   assert.deepEqual(await check('',{creatorJob:{...job,wait_notice_claimed_at:'already sent'},voiceSlot:true,slow:true}),fast);
 });
+
+test('gym addresses and route links are separate plain texts even with voice enabled',async()=>{
+  const job=input=>({id:1,job_key:'daily:gym',kind:'reply',cursor_index:0,attempts:0,input:{gymTurn:true,...input}});
+  const list='1. Grant Avenue\n2801 Grant Ave\n\n2. South Philadelphia\n2425 S 24th St';
+  assert.deepEqual(await check('',{voiceSlot:true,creatorJob:job({gymText:list})}),[list]);
+  const route='https://www.google.com/maps/dir/?api=1&destination=Fusion';
+  assert.deepEqual(await check('',{voiceSlot:true,creatorJob:job({gymLink:route})}),[route]);
+});
