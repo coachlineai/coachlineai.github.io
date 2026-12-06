@@ -34,7 +34,7 @@ const source=readFileSync(new URL('../supabase/functions/coach-inbound/index.ts'
 const script=stripTypeScriptTypes(source.replace(/^import .*;$/gm,''));
 const question='How many sets of squats should I do today?';
 const sender='+12025550104',line='+12025550105',reply='Start with the two sets on your plan.';
-async function incoming({words=question,content='',lang='en',localized='',eligible=true,consent=true,age=30,paused=false,voice=false,brokenAudio=false,sendStatus=200,linkStatus=200,answer=reply,duplicate=false,baseline=false,goal='Maintain',attached=clip,menu=false,lastAnswer='',food=false,style={},sex='Male',slowVoice=false}={}){
+async function incoming({words=question,content='',lang='en',localized='',eligible=true,consent=true,age=30,paused=false,voice=false,brokenAudio=false,sendStatus=200,linkStatus=200,answer=reply,duplicate=false,baseline=false,goal='Maintain',attached=clip,menu=false,lastAnswer='',food=false,style={},sex='Male',slowVoice=false,addCheckin=true}={}){
   const updates=[],sent=[],captures=[],history=[],writes=[];
   const profile={client_key:'client',creator_id:'owner',birth_date:(2026-age)+'-01-01',coaching_paused:paused,
     voice_imessage:true,coaching_processing_consent_at:consent?'yes':null,photo_consent_at:(baseline||menu)?'yes':null,photo_consent_version:(baseline||menu)?'progress-photos-v2':null,photo_saved_at:menu?'yes':null,coaching_goal:goal,sex,routine_zone:menu?'UTC':null};
@@ -62,7 +62,7 @@ async function incoming({words=question,content='',lang='en',localized='',eligib
     hipGreeting,reportedGoal,reminderPreferences,repeatedRequest,repeatOpenerInstruction,addReminderOpener,startingPhotoReminder,planReminder,mealPhotoSlot,Deno:{serve(){},env:{get(){return undefined}}},createClient:()=>db,modelProfile:()=>({age}),activity,read,consentCopy,profileFields:'*',
     photoCaption:()=>null,modelRequest:async(_url,opts)=>{
       history.push(JSON.parse(opts.body).contents.at(-1).parts);
-      return Response.json({candidates:[{content:{parts:[{text:(!answer?'':'[[LANG:'+lang+']]')+answer}]}}]});
+      return Response.json({candidates:[{content:{parts:[{text:(!answer?'':'[[LANG:'+lang+']]')+answer+(answer && addCheckin?' [[ADD_CHECKIN]]':'')}]}}]});
     },
     isVoiceAttachment,readVoiceAttachment:async()=>{downloads++;return {inlineData:{mimeType:'audio/ogg',data:'test'}}},
     generate:async (parts,instruction)=>{if(instruction.startsWith('Detect the main language'))return {language:lang,text:localized};if(food && parts[0].inlineData?.mimeType==='image/jpeg')return {identified:true,name:'Eggs',kcal:180,protein:14,carbs:2,fat:12};assert.equal(parts[0].inlineData.mimeType,'audio/ogg');transcriptions++;return {transcript:words}},
@@ -184,6 +184,16 @@ test('a baseline question is answered first and the remaining views match the on
     }
   }
 });
+test('a follow-up about the missing photo gets just the answer, while a meal plan can carry the reminder',async()=>{
+  for(const voice of [true,false]){
+    const photo=await incoming({baseline:true,voice,attached:'',content:'Does the side one have to be today?',lastAnswer:'Please send your side photo.',answer:'Tomorrow works.',addCheckin:false});
+    assert.equal(photo.updates.at(-1).answer,'Tomorrow works.');
+    const plan=await incoming({baseline:true,voice,attached:'',content:'Can you give me a meal plan?',answer:'Here is a meal idea.'});
+    assert.match(plan.updates.at(-1).answer,/^Here is a meal idea\..*back/is);
+    assert.doesNotMatch(plan.updates.at(-1).answer,/\[\[/);
+  }
+});
+
 test('after both plans, the selected follow-up stays in the voice note and urgent answers omit it',async()=>{
   const training=await incoming({menu:true,voice:true});
   assert.match(training.speech,/workout photo and your actual sets and reps/);

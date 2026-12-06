@@ -127,10 +127,9 @@ test('checkout also coalesces a quick second hello before typing or sending',asy
 });
 
 test('returning client with a missing baseline gets the illustrated guide for greetings and setup questions',async()=>{
-  for(const content of ['Hey','my plan','done','workout plan','Im ready','I’m ready','Build me this weeks workout routine']){
+  for(const content of ['Hey','my plan','done','Im ready','I’m ready']){
     await greeting({content,stage:'coach',baseline:true,check:body=>{
       assert.match(body,/illustrated photo guide/);
-      if(content.startsWith('Build me'))assert.match(body,/personalized plan comes after/);
       assert.match(body,/progress\/#access=example/);assert.doesNotMatch(body,/run for Monday/);
     }});
   }
