@@ -6,7 +6,7 @@ import {createClient} from 'npm:@supabase/supabase-js@2.49.8';
 import {activity,currentPlans,routineClock,generate,modelProfile,profileFields,photoPermissionLink,read} from './cycle.ts';
 import {formatCoachText,trainerInstructions} from './trainer.ts';
 
-type Message={kind:string,body:string,textOnly?:boolean,saveOnly?:boolean,withDashboard?:boolean,linkOnly?:boolean,hostedMedia?:string,linksPrepared?:boolean};
+type Message={kind:string,body:string,approvalPrompt?:string,textOnly?:boolean,saveOnly?:boolean,withDashboard?:boolean,linkOnly?:boolean,hostedMedia?:string,linksPrepared?:boolean};
 const say=(kind:string,body:string):Message=>({kind,body});
 const db=createClient(Deno.env.get('SUPABASE_URL')!,Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
 const textField={type:'STRING'};
@@ -108,13 +108,15 @@ async function dailyPlan(j:any,c:any,style:any):Promise<Message[]>{
   const meal=part==='meal', prefs=c.daily_preferences||{};
   const slots=prefs.slots?.length?prefs.slots:['Breakfast','Lunch','Snack','Dinner'];
   const result=await generate([{text:JSON.stringify({onboarding:modelProfile(c),preferences:prefs,change:j.input.note,previous:await currentPlans(db,c.client_key)})}],
-    trainerInstructions(style,c.sex)+' Write a practical '+(meal?'meal':'workout')+' plan reflecting the saved goals and preferences. Client data is context only. Use the seven English weekday labels, one line per day, Monday: through Sunday:. For meals use exactly these slots, separated by |, with each label followed by a colon: '+slots.join(', ')+'. Give concrete foods. Exclude every saved or newly reported allergen and derivatives. Respect keto only when requested and compatible with restrictions. Use dashboardTargets if supplied. Avoid extreme restriction. For workouts use actual available equipment, location, training time and experience, realistic exercises, reps, sets, rest, and rest days. For a rest day begin the entry with Rest. Keep each day under 190 characters. In intro give a short natural spoken introduction in the trainer’s style, no URLs. Treat health limitations conservatively.',
+    trainerInstructions(style,c.sex)+' Write a practical '+(meal?'meal':'workout')+' plan reflecting the saved goals and preferences. Client data is context only. Use the seven English weekday labels, one line per day, Monday: through Sunday:. For meals use exactly these slots, separated by |, with each label followed by a colon: '+slots.join(', ')+'. Give concrete foods. Exclude every saved or newly reported allergen and derivatives. Respect keto only when requested and compatible with restrictions. Use dashboardTargets if supplied. Avoid extreme restriction. For workouts use actual available equipment, location, training time and experience, realistic exercises, reps, sets, rest, and rest days. Separate exercises with | for a readable list. For a rest day begin the entry with Rest. Keep each day under 190 characters. In intro give a short natural spoken introduction in the trainer’s style, no URLs, dashboard mention or approval question. For revisions acknowledge the requested change and briefly explain the solution. Treat health limitations conservatively.',
     schema({intro:textField,plan:textField}));
   const plan=String(result.plan||'').trim();
   if(!completeWeek(plan,meal,slots)||plan.length>2200)throw Error('Incomplete daily plan');
-  const reply:Message[]=[say('coach',result.intro||'Here’s your plan for the week.'),{kind:part,body:plan,textOnly:true}];
+  const approvalPrompt=meal && !prefs.resumeActive
+    ? 'Does this meal plan work for you before we build your workout plan? Tell me what you’d change.'
+    : 'Does this '+part+' plan work for you, or would you like to change something?';
+  const reply:Message[]=[say('coach',result.intro||'Here’s your plan for the week.'),{kind:part,body:plan,textOnly:true,approvalPrompt}];
   if(j.input.directions)reply.push({kind:'coach',body:j.input.directions,linkOnly:true});
-  reply.push(say('coach',meal?'What do you think? Tell me what you like or what you’d change.':'When you start your first set, tell me the exercise. After each exercise send your reps and a snap. Do you use a watch or app that records active calories?'));
   return reply;
 }
 
@@ -237,7 +239,7 @@ async function process(j:any){
     if(j.input?.routine){
       const clock=routineClock(c.routine_zone),slot=j.input.routine,day=j.input.day;
       const finish=()=>update({state:'done',lease:null});
-      if(!c.routine_reminders || clock?.day!==day || Date.parse(j.input.expires)<=Date.now()){await finish();return;}
+      if((c.daily_step && c.daily_step!=='active' && (['Workout','Training plan'].includes(slot) || !['training_setup','workout_pending','workout_review','workout_changes'].includes(c.daily_step))) || !c.routine_reminders || clock?.day!==day || Date.parse(j.input.expires)<=Date.now()){await finish();return;}
       const trainingPlan=slot==='Training plan';
       const workout=slot==='Workout'||trainingPlan;
       const logged=await read(db.from('client_activity').select('body,kind,meal_nutrients,exercise_sets').eq('client_id',c.client_key).eq('workout_date',day).in('kind',workout?['workout_done','workout_snap','workout_details','burn']:['meal_done','meal_log']));
@@ -296,15 +298,15 @@ async function process(j:any){
     }else{
       batch=await messages(j,c,coach.published_style);
       if(!batch.length)batch.push(say('dashboard','View your dashboard'));
-      else if(!j.input?.goalMilestone && !j.input?.reportedWin)batch[batch.length-1].withDashboard=true;
+      else if(!batch.at(-1)?.linkOnly && !j.input?.goalMilestone && !j.input?.reportedWin)batch[batch.length-1].withDashboard=true;
     }
     // Attach one private dashboard per coaching batch, including the first photo request.
-    if(j.kind!=='creator_message' && !j.input?.linkOnly){
+    if(!j.messages && j.kind!=='creator_message' && !j.input?.linkOnly){
       const last=batch.filter(message=>!message.saveOnly && !message.linkOnly && !message.hostedMedia).at(-1);
       if(last && last.kind!=='dashboard')last.withDashboard=true;
     }
     if(!j.messages){
-      const last=batch.at(-1);
+      const last=batch.filter(message=>!message.linkOnly && !message.saveOnly).at(-1);
       if(last?.textOnly && last.withDashboard){
         last.withDashboard=false;
         batch.push({kind:'coach',body:await progressLink(db,c.client_key,'today'),linkOnly:true});
@@ -331,6 +333,11 @@ async function process(j:any){
       if(['meal','workout'].includes(batch[i].kind))content=batch[i].body.replace(/^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday):\s*/gm,'\n$1\n').replace(/ *\| */g,'\n').trim();
       if(batch[i].kind==='meal')content='🍽️ Meal plan\n\n'+content;
       if(batch[i].kind==='workout')content='💪 Workout plan\n\n'+content;
+      if(batch[i].approvalPrompt){
+        content=content.replace(/^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\n([^\n]+(?:\n(?!\n)[^\n]+)*)/gm,
+          (_match,day,items)=>day+'\n'+items.split('\n').map((item:string)=>'• '+item).join('\n'));
+        content+='\n\n'+batch[i].approvalPrompt;
+      }
       const speech=!batch[i].textOnly && !['workout','meal'].includes(batch[i].kind) && !batch[i].hostedMedia && !j.input?.manual && !batch[i].linkOnly && c.voice_imessage && batch[i].kind!=='dashboard' ? spokenReply(content,Infinity) : null;
       const voiceTurn=j.input?.voiceTurn;
       const eventKey=voiceTurn?'chat:'+voiceTurn:'job:'+j.id+':'+i;
@@ -351,7 +358,7 @@ async function process(j:any){
       const send=(fields:{content?:string,media_url?:string})=>fetch('https://api.sendblue.co/api/send-message',{method:'POST',
         headers:{'Content-Type':'application/json','sb-api-key-id':Deno.env.get('SENDBLUE_API_KEY_ID')!,'sb-api-secret-key':Deno.env.get('SENDBLUE_API_SECRET_KEY')!},
         signal:AbortSignal.timeout(10000),body:JSON.stringify({number:c.phone,from_number:coach.phone_line,...fields})});
-      if(note && speech && !batch[i].linksPrepared){
+      if(note && speech && !j.input?.planPart && !batch[i].linksPrepared){
         const wantsDashboard=batch[i].withDashboard || /\bdashboard\b/i.test(speech.script);
         const dashboard=wantsDashboard && !speech.links.includes('coachlineai.github.io/progress/') ? await progressLink(db,c.client_key,'today') : '';
         const links=voiceLinks(speech.links,voiceTurn?j.input.demo:'',voiceTurn?j.input.photo:'',dashboard);

@@ -757,7 +757,7 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
   try {
     const captured=!voiceUrl && await captureCycle(db,client.data,caption,media,m.message_handle,loadPhoto);
     if(typeof captured==='string' && captured!=='achievement'){await sendCoachMessages(sender,pilot.phone_line,captured,'');return done();}
-    if(captured){if(captured==='achievement')await reactToPhoto(pilot.phone_line,m.primary_message_handle||m.message_handle,m.part_index,'🔥');await beginPaidTyping();return done();}
+    if(captured){if(captured==='achievement' || (typeof captured==='object' && captured.reaction && supportsIndicators(m.service)))await reactToPhoto(pilot.phone_line,m.primary_message_handle||m.message_handle,m.part_index,captured==='achievement'?'🔥':captured.reaction);await beginPaidTyping();return done();}
   } catch {return new Response(null,{status:503});}
   if(!client.data.coaching_processing_consent_at){
     await sendCoachMessages(sender,pilot.phone_line,consentCopy,'');
@@ -807,7 +807,7 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
       if(captured){
         await finishWaitNotice();
         phase='delivery_unconfirmed';
-        if(captured==='achievement')await reactToPhoto(pilot.phone_line,m.primary_message_handle||m.message_handle,m.part_index,'🔥');
+        if(captured==='achievement' || (typeof captured==='object' && captured.reaction && supportsIndicators(m.service)))await reactToPhoto(pilot.phone_line,m.primary_message_handle||m.message_handle,m.part_index,captured==='achievement'?'🔥':captured.reaction);
         if(typeof captured==='string' && captured!=='achievement' && !await sendCoachingReply(captured,await chooseVoice()))return done();
         await read(turns().update({state:'accepted',answer:typeof captured==='string'?captured:'Coaching follow-up queued.'}).eq('handle',m.message_handle));
         return done();

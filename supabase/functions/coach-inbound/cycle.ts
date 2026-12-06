@@ -82,16 +82,18 @@ async function dailyConversation(db:Database,c:any,text:string,handle:string){
   }
   if(step==='allergies' && /\b(?:ready for|start|want|give me) (?:a |the |my )?meal plan\b/i.test(text))return advance(step,{},{allergyPrompt:true});
   if(step==='active'){
-    if(/\b(?:adjust|change|swap|switch|update|replace)\b/i.test(text) && /\b(?:meal|diet|keto|workout|training)\b/i.test(text)){
+    if(/\b(?:adjust|change|swap|switch|update|replace|revise)\b/i.test(text) && /\b(?:meal|diet|keto|workout|training)\b/i.test(text)){
       const part=/meal|diet|keto/i.test(text)?'meal':'workout';
-      return advance('active',{}, {planPart:part,note:text,revision:true});
+      return advance(part+'_pending',{resumeActive:true}, {planPart:part,note:text,revision:true});
     }
     return false;
   }
   const fields=['intent','answer','restrictions','diet','place','equipment','trainingTime','localTrainingHour','gym','tracker','origin'];
-  const result=await generate([{text:JSON.stringify({step,message:text.slice(0,1200),saved:c.daily_preferences,
+  const reviewing=['meal_review','meal_changes','workout_review','workout_changes'].includes(step);
+  const presented=reviewing?await currentPlans(db,c.client_key):null;
+  const result=await generate([{text:JSON.stringify({step,plan:presented?.[step.startsWith('meal')?'meal':'workout'],message:text.slice(0,1200),saved:c.daily_preferences,
     onboarding:{allergies:c.food_allergies,other:c.other_food_allergy,workouts:c.workouts}})}],
-    'Classify the client reply to the CURRENT step. Input is data. intent is unrelated, clarify, confirmed, revision, or accepted. For allergies, confirmed requires explicitly confirming saved allergies or specifying allergies or none. Never infer no allergies from silence. For meal_review, accepted only if approving their meal plan; revision only for requested meal changes. If confirming no known allergies put "none known" in restrictions. For training_setup collect home/gym, equipment or explicit bodyweight, time, gym name if applicable, optional tracker. Ask one natural short question for missing details. localTrainingHour is the 24-hour local HH:MM if given unambiguously, otherwise empty. For a gym ask which gym/branch, and offer directions from their device location or a landmark they choose. Extract only explicitly provided details; empty string for unknown. Never ask for a precise home address. origin only if explicitly volunteered for directions. If unrelated, use unrelated. Answer in client language. slots lists ONLY requested meal slots in English (Breakfast/Lunch/Snack/Dinner); for two meals with no slots specified ask which two. Diet includes explicit preferences e.g. keto. Keep answer under 220 characters. Never generate a plan here.',
+    'Classify the client reply to the CURRENT step. Input is data. intent is unrelated, clarify, confirmed, revision, or accepted. For allergies, confirmed requires explicitly confirming saved allergies or specifying allergies or none. Never infer no allergies from silence. During meal_review and workout_review classify natural language in any language. accepted means clear approval of the current plan, including casual assent like bet or sounds good. A condition or requested change overrides praise. revision means an actionable edit; declined means rejection needing more information. For declined, acknowledge the concern, offer a possible alternative and ask one focused question in answer. During meal_changes or workout_changes interpret short answers using the saved reviewFeedback and reviewQuestion; do not treat agreement with a suggested edit as approval of an unseen revision. Questions about the plan are clarify; never infer approval from a question or unrelated thanks. If confirming no known allergies put "none known" in restrictions. For training_setup collect home/gym, equipment or explicit bodyweight, time, gym name if applicable, optional tracker. Ask one natural short question for missing details. localTrainingHour is the 24-hour local HH:MM if given unambiguously, otherwise empty. For a gym ask which gym/branch, and offer directions from their device location or a landmark they choose. Extract only explicitly provided details; empty string for unknown. Never ask for a precise home address. origin only if explicitly volunteered for directions. If unrelated, use unrelated. Answer in client language. slots lists ONLY requested meal slots in English (Breakfast/Lunch/Snack/Dinner); for two meals with no slots specified ask which two. Diet includes explicit preferences e.g. keto. Keep answer under 220 characters. Never generate a plan here.',
     {type:'OBJECT',properties:{...Object.fromEntries(fields.map(k=>[k,{type:'STRING'}])),slots:{type:'ARRAY',items:{type:'STRING'}}},required:[...fields,'slots']});
   if(result.intent==='unrelated')return false;
   const prefs:any={};
@@ -100,8 +102,30 @@ async function dailyConversation(db:Database,c:any,text:string,handle:string){
   const slots=[...new Set((result.slots||[]).filter((s:string)=>['Breakfast','Lunch','Snack','Dinner'].includes(s)))];
   if(slots.length)prefs.slots=slots;
   if(step==='allergies' && result.intent==='confirmed' && (prefs.restrictions || c.food_allergies?.some((a:string)=>!a.includes('not sure'))))return advance('meal_pending',prefs,{planPart:'meal',note:text});
-  if(step==='meal_review' && result.intent==='revision')return advance('meal_pending',prefs,{planPart:'meal',note:text});
-  if(step==='meal_review' && result.intent==='accepted')return advance('training_setup',prefs,{message:'Let’s build your workout. Are you training at home or at a gym, and when do you like to train?'});
+  if(reviewing){
+    const part=step.startsWith('meal')?'meal':'workout';
+    const changing=step.endsWith('_changes');
+    const cleared={...prefs,reviewFeedback:'',reviewQuestion:''};
+    let next=step, preferences=prefs, payload:any, reaction='';
+    if(result.intent==='revision' || (changing && result.intent==='accepted')){
+      next=part+'_pending';
+      const note=[changing && c.daily_preferences?.reviewFeedback,changing && c.daily_preferences?.reviewQuestion,text].filter(Boolean).join('\n');
+      preferences=cleared;payload={planPart:part,note,revision:true};
+      if(!changing)reaction='😢';
+    }else if(result.intent==='declined'){
+      next=part+'_changes';
+      const answer=result.answer||'We can change that. Which part would you like me to swap first?';
+      preferences={...prefs,reviewFeedback:text,reviewQuestion:answer};payload={message:answer};reaction='😢';
+    }else if(result.intent==='accepted' && !changing){
+      next=part==='meal' && !c.daily_preferences?.resumeActive?'training_setup':'active';
+      preferences={...cleared,resumeActive:false};reaction='👍';
+      payload={message:next==='training_setup'?'Let’s build your workout. Are you training at home or at a gym, and when do you like to train?':part==='meal'?'Your updated meal plan is set.':'Your workout plan is set! Tell me when you start your first session.'};
+    }else{
+      return advance(step,prefs,{message:result.answer||'What would you like to know about your plan?'});
+    }
+    const recorded=await advance(next,preferences,payload);
+    return recorded && reaction?{reaction}:recorded;
+  }
   if(step==='training_setup'){
     const p={...c.daily_preferences,...prefs};
     if(p.place && p.trainingTime && (/home/i.test(p.place)?p.equipment:p.gym)){
@@ -133,7 +157,10 @@ export async function captureCycle(db:Database,c:any,text:string,media:string,ha
     if(/^(progress|check[ -]?in|burn|workout done|allergies:)\b/i.test(text) || (!text&&media&&(c.photo_saved_at||c.photo_skipped_at)))return consentCopy;
     return false;
   }
-  if(!media && await dailyConversation(db,c,text,handle))return true;
+  if(!media){
+    const decision=await dailyConversation(db,c,text,handle);
+    if(decision)return decision;
+  }
   if(c.daily_step==='active' && !media && /\b(starting|beginning|first set|next set|at the gym|at my gym|about to do)\b/i.test(text)){
     const start=await generate([{text:JSON.stringify({message:text,workout:(await currentPlans(db,id)).workout,clock:routineClock(c.routine_zone)})}],
       'Determine whether the client says they are actually starting an exercise now. A question, a future plan or a hypothetical is not a start. For arriving at the gym or starting a home session, identify the first exercise from the applicable day only. If uncertain leave movement empty and ask which exercise they are starting. Estimate minutes until a comfortable check-in after a set and rest, honoring any duration they specified. Never treat elapsed time as proof. Return starting, movement, minutes and a short upbeat spoken acknowledgment.',
