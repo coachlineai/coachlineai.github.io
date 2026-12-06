@@ -15,18 +15,18 @@ Deno.serve(async req=>{
     if(!['intake-prices','intake-simulate','intake-checkout'].includes(action))return json({error:'Pilot checkout is available through a personal onboarding link.'},409);
     if(!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(body.ticket||''))return json({error:'Open your personal setup link.'},400);
     const admin=createClient(url,Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
-    const c=await read(admin.from('coach_client_intake').select('client_key,creator_id,phone,coaching_paused,birth_date,photo_consent_at,photo_skipped_at').eq('invite',body.ticket).not('completed_at','is',null).gte('issued_at',new Date(Date.now()-48*3600000).toISOString()).maybeSingle());
+    const c=await read(admin.from('coach_client_intake').select('client_key,creator_id,phone,coaching_paused,birth_date,photo_consent_at').eq('invite',body.ticket).not('completed_at','is',null).gte('issued_at',new Date(Date.now()-48*3600000).toISOString()).maybeSingle());
     if(!c||!c.birth_date||c.coaching_paused)return json({error:'Text your coach for a fresh personal setup link.'},403);
     const today=new Date().toISOString().slice(0,10);
     const age=Number(today.slice(0,4))-Number(c.birth_date.slice(0,4))-Number(today.slice(5)<c.birth_date.slice(5));
     if(!(age>=18))return json({error:'Coachline AI coaching is for adults 18 and older.'},403);
-    if(!c.photo_consent_at && !c.photo_skipped_at)return action==='intake-prices'?json({reviewPhotos:true}):json({error:'Review photo permission in your personal onboarding link before checkout.'},403);
     const args={owner_id:c.creator_id,sender:c.phone};
     const [ready,active,line,configured]=await Promise.all([
       read(admin.rpc('pilot_client_ready',args)),read(admin.rpc('coach_has_paid_access',args)),read(admin.rpc('pilot_contact_line',args)),
       read(admin.from('coach_pricing').select('weekly_cents,annual_cents').eq('creator_id',c.creator_id).maybeSingle())
     ]);
     if(active)return action==='intake-prices'?json({active:true,coachPhone:line}):json({line,active:true});
+    if(!c.photo_consent_at)return action==='intake-prices'?json({reviewPhotos:true}):json({error:'Review photo permission in your personal onboarding link before checkout.'},403);
     const quote=action==='intake-prices';
     if(!quote && !['year','week'].includes(body.plan))return json({error:'Choose annual or weekly coaching.'},400);
     if(!quote && (!ready||body.consent!==true))return json({error:ready?'Agree to personalized coaching to continue.':'Send the verification text from your coach’s page, then try again.'},409);

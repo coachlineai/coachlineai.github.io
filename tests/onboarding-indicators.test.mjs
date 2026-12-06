@@ -59,7 +59,7 @@ async function greeting({canSpeak=true,pilot=true,voice=false,direct=false,seen=
   const response=await handle(new Request('https://example.invalid',{method:'POST',
     headers:{'sb-signing-secret':'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'},
     body:JSON.stringify({from_number:sender,to_number:line,is_outbound:false,service,content,media_url:media,message_handle:'first'})}));
-  if(check)check(sentBody==='Reply SKIP to continue without starting photos.'?envelopes.at(-2)?.content:sentBody);
+  if(check)check(sentBody);
   return {status:response.status,calls};
 }
 
@@ -146,7 +146,7 @@ test('photo submissions validate orientation and save only new matching views',a
   await greeting({...base,content:'SIDE',detected:'side',missing:['side'],check:body=>assert.match(body,/All three starting photos are saved/)});
 });
 test('skipping the guide invites ordinary coaching questions',async()=>{
-  await greeting({stage:'coach',baseline:true,content:'skip',check:body=>assert.match(body,/like to ask about your training or meals/)});
+  await greeting({stage:'coach',baseline:true,content:'skip',check:body=>assert.match(body,/keep asking me questions/)});
 });
 test('teen and unknown ages cannot receive an AI coaching or payment reply',async()=>{
   for(const age of [17,null])for(const stage of ['payment','coach']){
@@ -162,7 +162,7 @@ test('READY opens onboarding, and DONE after saving asks for starting photos bef
   await greeting({content:'ready',check:body=>{assert.match(body,/onboarding\/#example/);assert.doesNotMatch(body,/send DONE/);}});
   const envelopes=[];
   await greeting({content:'done',stage:'payment',envelopes,check:body=>{assert.match(body,/FRONT, BACK or SIDE/);assert.doesNotMatch(body,/plans.html/);}});
-  assert.equal(envelopes.at(-1).content,'Reply SKIP to continue without starting photos.');
+  assert.ok(envelopes.every(m=>!m.content?.includes('Reply SKIP')));
 });
 
 test('uncaptioned photos can reach meal and equipment analysis before baseline completion',async()=>{

@@ -40,7 +40,7 @@ test('checkout and payment simulation enforce adult eligibility and photo permis
      assert.equal(f.calls.length,0);assert.equal(f.recorded.length,0);
    }
  }
- assert.equal((await (await fixture({self:false,photos:false,skipped:true}).request('intake-prices')).json()).live,true);
+ assert.equal((await (await fixture({self:false,photos:false,skipped:true}).request('intake-prices')).json()).reviewPhotos,true);
  assert.deepEqual(await (await fixture({photos:false}).request('intake-prices')).json(),{reviewPhotos:true});
 });
 
