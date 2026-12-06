@@ -31,7 +31,7 @@ test('recognizes native and unnamed audio, preserves Opus packets and rejects ma
 });
 
 const source=readFileSync(new URL('../supabase/functions/coach-inbound/index.ts',import.meta.url),'utf8');
-const script=stripTypeScriptTypes(source.replace(/^import .*;$/gm,''));
+const script=stripTypeScriptTypes(readFileSync(new URL('../supabase/functions/_shared/wait-notice.ts',import.meta.url),'utf8').replaceAll('export ','')+'\n'+source.replace(/^import .*;$/gm,''));
 const question='How many sets of squats should I do today?';
 const sender='+12025550104',line='+12025550105',reply='Start with the two sets on your plan.';
 async function incoming({words=question,content='',lang='en',localized='',eligible=true,consent=true,age=30,paused=false,voice=false,brokenAudio=false,sendStatus=200,linkStatus=200,answer=reply,duplicate=false,baseline=false,goal='Maintain',attached=clip,menu=false,lastAnswer='',food=false,style={},sex='Male',slowVoice=false,addCheckin=true}={}){

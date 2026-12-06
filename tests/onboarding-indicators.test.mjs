@@ -10,7 +10,7 @@ import {isVoiceAttachment} from '../supabase/functions/coach-inbound/incoming-vo
 const source=readFileSync(new URL('../supabase/functions/coach-inbound/index.ts',import.meta.url),'utf8');
 const photoSource=readFileSync(new URL('../supabase/functions/coach-inbound/photo-check.ts',import.meta.url),'utf8');
 const personality=readFileSync(new URL('../supabase/functions/_shared/personality.ts',import.meta.url),'utf8');
-const script=stripTypeScriptTypes(([personality,photoSource,source].join('\n')).replace(/^import .*;$/gm,'').replaceAll('export ',''));
+const script=stripTypeScriptTypes(([readFileSync(new URL('../supabase/functions/_shared/wait-notice.ts',import.meta.url),'utf8').replaceAll('export ',''),personality,photoSource,source].join('\n')).replace(/^import .*;$/gm,'').replaceAll('export ',''));
 
 const sender='+12025550101', line='+12025550102';
 
@@ -36,7 +36,7 @@ async function greeting({canSpeak=true,pilot=true,voice=false,direct=false,seen=
     }
   };
   const ctx=vm.createContext({mealPhotoSlot,repeatOpenerInstruction,crypto,renderVoiceNote:async(v,script)=>{spoken.push(script);return 'https://example.com/AudioMessage.caf'},isVoiceAttachment,selectReplyVoice:async()=>null,startingPhotoReminder,captureCycle:async()=>false,activity:async()=>{},read:async r=>{const result=await r;if(result.error)throw Error();return result.data},profileFields:'*',modelProfile:()=>({age}),photoPermissionLink:async()=> 'Review photo permission in your onboarding link.',generate:async parts=>parts[0].inlineData?{view:detected,reason:detected==='invalid'?'framing':'ok',facing:'left'}:({message:'Gemini '+JSON.parse(parts[0].text).intent}),createClient:()=>db,Buffer,Response,AbortSignal,console:{warn(){},info(){}},
-    performance:{now:()=>clock},setTimeout:(fn,ms)=>{calls.push('wait '+ms); clock+=ms; fn();},
+    clearTimeout(){},performance:{now:()=>clock},setTimeout:(fn,ms)=>{if(ms>7000)return 1; calls.push('wait '+ms); clock+=ms; fn();},
     pilotTurn:async(db,owner,phone,style,handle,caption,media,send)=>{clock+=processingMs; if(!pilot || content==='done')return false; await send('Your plan'); return true;},
     Deno:{env:{get:()=>undefined},serve:fn=>handle=fn},fetch:async(url,options)=>{
       const body=JSON.parse(options.body);
