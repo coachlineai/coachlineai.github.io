@@ -28,32 +28,33 @@ Deno.serve(async req=>{
     ]);
     if(active)return action==='intake-prices'?json({active:true,coachPhone:line}):json({line,active:true});
     const quote=action==='intake-prices';
+    if(!quote && !['year','week'].includes(body.plan))return json({error:'Choose annual or weekly coaching.'},400);
     if(!quote && (!ready||body.consent!==true))return json({error:ready?'Agree to personalized coaching to continue.':'Send the verification text from your coach’s page, then try again.'},409);
     if(!await read(admin.rpc('launch_self_test',args))){
       if(action==='intake-simulate')return json({error:'Choose a live coaching plan.'},409);
       if(!quote && body.liveConsent!==true)return json({error:'Reload your plans and confirm the live payment.'},409);
-      if(!ready)return json({live:true,prices:{week:configured?.weekly_cents??799,year:Math.round((configured?.annual_cents??38388)/12),once:9999},available:false,verificationPending:true});
+      if(!ready)return json({live:true,prices:{week:configured?.weekly_cents??799,year:Math.round((configured?.annual_cents??38388)/12)},available:false,verificationPending:true});
       return liveBilling(req,body,c);
     }
     const key=Deno.env.get('STRIPE_TEST_SECRET_KEY')||'';
     const hosted=/^(sk|rk)_test_/.test(key) && Boolean(Deno.env.get('STRIPE_TEST_WEBHOOK_SECRET')?.startsWith('whsec_'));
     const reference=configured?.annual_cents??38388;
-    const plan=body.plan as 'once'|'year'|'week';
-    const prices={reference,once:await read(admin.rpc('pilot_lifetime_quote',{client:c.client_key,reserve:!quote&&plan==='once'&&body.expectedCents===9999})),week:configured?.weekly_cents??799,year:Math.round(reference/12)};
+    const plan=body.plan as 'year'|'week';
+    const prices={reference,week:configured?.weekly_cents??799,year:Math.round(reference/12)};
     if(quote)return json({prices,available:ready,simulation:!hosted&&ready,sandbox:true,coachPhone:line,verificationPending:!ready});
-    if(!['once','year','week'].includes(plan)||prices[plan]!==body.expectedCents)return json({changed:true,error:'Review the current price and try again.'},409);
+    if(prices[plan]!==body.expectedCents)return json({changed:true,error:'Review the current price and try again.'},409);
     if(action==='intake-simulate'){
       if(hosted)return json({changed:true,error:'Test checkout is available. Return to your plans.'},409);
       await read(admin.rpc('confirm_test_checkout',{client:c.client_key,session_ref:'sim_'+c.client_key,selected:plan,cents:prices[plan]}));
       return json({line});
     }
     if(!hosted)return json({error:'Open the pilot payment simulation.'},409);
-    const fields:Record<string,string>={mode:plan==='once'?'payment':'subscription','line_items[0][quantity]':'1',
+    const fields:Record<string,string>={mode:'subscription','line_items[0][quantity]':'1',
       'line_items[0][price_data][currency]':'usd','line_items[0][price_data][unit_amount]':String(prices[plan]),
-      'line_items[0][price_data][product_data][name]':'Coachline '+({once:'lifetime',year:'annual',week:'weekly'}[plan])+' coaching',
+      'line_items[0][price_data][product_data][name]':'Coachline '+({year:'annual',week:'weekly'}[plan])+' coaching',
       'metadata[coachline_pilot]':'v1','metadata[client_id]':c.client_key,'metadata[creator_id]':c.creator_id,'metadata[plan]':plan,'metadata[cents]':String(prices[plan]),'metadata[opt_in]':'yes',
       success_url:site+'/payment.html#session={CHECKOUT_SESSION_ID}',cancel_url:site+'/plans.html'};
-    if(plan!=='once')fields['line_items[0][price_data][recurring][interval]']=plan;
+    fields['line_items[0][price_data][recurring][interval]']=plan;
     const res=await fetch('https://api.stripe.com/v1/checkout/sessions',{method:'POST',headers:{Authorization:'Bearer '+key,'Idempotency-Key':['pilot',c.client_key,plan,prices[plan],Math.floor(Date.now()/3600000)].join('-')},body:new URLSearchParams(fields)});
     if(!res.ok)return json({error:'The Stripe sandbox could not open checkout. Please retry.'},502);
     const session=await res.json();

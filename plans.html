@@ -3,27 +3,21 @@
 <style>
 *{box-sizing:border-box}body{margin:0;background:#f5f4f8;color:#211e29;font:16px/1.45 Inter,system-ui,sans-serif}
 main{max-width:620px;margin:24px auto;background:#fff;border:1px solid #e4e1ea;border-radius:26px;overflow:hidden}
-.hero{position:relative}.hero img{display:block;width:100%;aspect-ratio:2/1;object-fit:cover}.hero:after{content:"";position:absolute;inset:65% 0 -1px;background:linear-gradient(transparent,white)}
-header,.body{padding:0 clamp(18px,5vw,40px)}header{text-align:center}h1{font-size:clamp(32px,6vw,46px);letter-spacing:-.055em;line-height:1.03;margin:10px 0 12px}header p{color:#655e70;margin:0 0 24px}
-fieldset{border:0;padding:0;margin:0;display:grid;gap:12px}.card{border:1.5px solid #dedbe5;border-radius:16px;overflow:hidden}.card:has(:checked){border-color:#30273d;box-shadow:inset 0 0 0 1px #30273d}
-.card label{display:grid;align-items:center;grid-template-columns:22px 1fr auto;gap:12px;cursor:pointer;padding:16px}
-input{width:20px;height:20px;accent-color:#604ada;margin:0}strong,small{display:block}small{font-size:.83rem;color:#625a6b}.amount{text-align:right;font-size:1.1rem;letter-spacing:-.035em}
-.highlight{border-color:#b0a4eb;background:#faf8ff}.ribbon{padding:6px;text-align:center;background:#463293;color:white;font-weight:650;font-size:.79rem}.discount{display:inline-block;color:#5140a0;font-weight:700}
-.discounted-plan .amount{display:grid;grid-template-columns:auto auto;align-items:baseline;column-gap:7px;white-space:nowrap}
-.discounted-plan .amount s{color:#716979;font-size:.83rem;font-weight:500;letter-spacing:normal}
-.discounted-plan .discount{grid-column:1/-1;font-size:.75rem;letter-spacing:normal}
-@media(max-width:520px){.discounted-plan label{grid-template-columns:22px minmax(0,1fr);row-gap:8px}.discounted-plan .amount{grid-column:2;justify-self:start;text-align:left}.discounted-plan .discount{grid-column:auto}}
-.highlight.discounted-plan .amount{grid-template-columns:auto auto auto}.highlight.discounted-plan .discount{grid-column:auto}
-.highlight:has(:checked){border-color:#6049bb;box-shadow:inset 0 0 0 1px #6049bb}
-details{padding:0 16px 10px 50px;font-size:.86rem}summary{cursor:pointer;color:#514875;width:max-content;padding:5px 0}
-ul{list-style:none;padding:0;margin:8px 0}li{margin:5px 0}li span{color:#28764e;margin-right:7px}li.excluded,li.excluded span{color:#696273}
+header,.body{padding:0 clamp(16px,5vw,32px)}header{display:flex;align-items:center;gap:14px;margin:24px 0 18px}
+header img{width:60px;height:60px;border-radius:14px;object-fit:cover;flex:none}
+h1{font-size:clamp(24px,5.5vw,32px);letter-spacing:-.045em;line-height:1.1;margin:0}
+header p{font-size:.91rem;color:#625a6b;margin:6px 0 0}
+fieldset{border:0;padding:0;margin:0;display:grid;gap:8px;min-width:0}
+.card{border:1.5px solid #dedbe5;border-radius:14px}.card:has(:checked){border-color:#6049bb;background:#faf8ff;box-shadow:inset 0 0 0 1px #6049bb}
+.card label{display:grid;align-items:center;grid-template-columns:20px minmax(0,1fr) auto;gap:10px;cursor:pointer;padding:14px}
+input{width:18px;height:18px;accent-color:#604ada;margin:0}.amount{font-variant-numeric:tabular-nums;font-size:1.05rem}
+#optin:not([hidden]){display:grid;grid-template-columns:18px 1fr;gap:10px;margin:18px 0;font-size:.89rem;line-height:1.5}#agree{margin-top:2px}
+details{margin-top:12px;color:#625a6b;font-size:.9rem}summary{cursor:pointer;padding:5px 0}details p{margin:4px 0}
 footer{margin-top:16px;padding:12px clamp(18px,5vw,40px) max(18px,env(safe-area-inset-bottom));background:#fff;border-top:1px solid #ebe8ef;position:sticky;bottom:0;text-align:center}
 button{font:inherit;cursor:pointer}#pay{width:100%;padding:14px 10px;border:0;background:#211d29;color:#fff;font-weight:680;border-radius:40px}#pay:disabled{background:#e3e0e9;color:#625a6b;cursor:default}footer p{color:#625a6b;font-size:.84rem;margin:8px 0 0}#notice{margin:10px 0;color:#4c4260}#notice:empty{display:none}a{color:#503cab}button:focus-visible,summary:focus-visible,input:focus-visible{outline:3px solid #8372db;outline-offset:2px}
 @media(max-width:640px){body{background:white}main{margin:0;border:0;border-radius:0;overflow:visible}}
-@media(prefers-reduced-motion:no-preference){.hero img,.card{animation:reveal .42s ease-out both}.card:nth-child(2){animation-delay:75ms}.card:nth-child(3){animation-delay:130ms}@keyframes reveal{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}}
 </style></head>
-<body><main><div class="hero"><img src="./assets/scan-coaching.webp" width="1080" height="540" alt="Using a phone to scan a meal and a barbell squat rack"></div>
-<header><h1>Choose your coaching plan</h1><p>Meal scans, workout guidance and your AI coach in Messages.</p></header>
-<section class="body"><fieldset aria-label="Coaching plans" id="plans"></fieldset><label id="optin" hidden><input type="checkbox" id="agree"> I agree to AI coaching using my questionnaire, messages and any voice notes, photos or workout screenshots I share. Google Gemini transcribes my voice notes. On iMessage, my coach can reply in their AI voice. ElevenLabs turns the reply into audio. My trainer can see my transcripts, messages, plans and uploads. I can text COACH OFF anytime.</label><p id="notice" role="status"></p><a id="messages" href="sms:+16177106179" hidden>Return to Messages</a> <a id="retry" href="" hidden>Reload prices</a></section>
+<body><main><header><div><h1>Choose your plan</h1><p>Meal scans, workouts and AI coaching in Messages.</p></div><img src="./assets/scan-coaching.webp" width="60" height="60" alt=""></header>
+<section class="body"><fieldset aria-label="Coaching plans" id="plans"></fieldset><details><summary>What both plans include</summary><p>Track calories with meal photos, get workout guidance and message your AI coach. Unlimited AI calls are excluded.</p></details><label id="optin" hidden><input type="checkbox" id="agree"> I agree to AI coaching using my questionnaire, messages and any voice notes, photos or workout screenshots I share. Google Gemini transcribes my voice notes. On iMessage, my coach can reply in their AI voice. ElevenLabs turns the reply into audio. My trainer can see my transcripts, messages, plans and uploads. I can text COACH OFF anytime.</label><p id="notice" role="status"></p><a id="messages" href="sms:+16177106179" hidden>Return to Messages</a> <a id="retry" href="" hidden>Reload prices</a></section>
 <footer><button id="pay" disabled>Continue to secure checkout</button><p id="terms" aria-live="polite"></p></footer></main>
-<script type="module" src="./plans.js?v=f7698dc72f71"></script></body></html>
+<script type="module" src="./plans.js?v=4b755de82902"></script></body></html>

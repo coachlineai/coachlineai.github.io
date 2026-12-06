@@ -12,7 +12,7 @@ export async function liveBilling(req:Request,body:any,client?:{creator_id:strin
     const {action}=body;
     const quote=action==='intake-prices', buying=action==='intake-checkout';
     const admin=createClient(url,Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
-    if(buying && !['week','year','once'].includes(body.plan))return json({error:'Choose a coaching plan.'},400);
+    if(buying && !['week','year'].includes(body.plan))return json({error:'Choose a coaching plan.'},400);
     let creatorId=client?.creator_id || '';
     const clientPhone=client?.phone || null;
     let demoEmail=false;
@@ -33,7 +33,7 @@ export async function liveBilling(req:Request,body:any,client?:{creator_id:strin
       const price=await admin.from('coach_pricing').select('weekly_cents,annual_cents').eq('creator_id',creatorId).maybeSingle();
       if (price.error) throw price.error;
       const reference=price.data?.annual_cents ?? 38388;
-      return {week:price.data?.weekly_cents ?? 799,year:Math.round(reference/12),once:9999,reference};
+      return {week:price.data?.weekly_cents ?? 799,year:Math.round(reference/12),reference};
     }
     const excluded = await admin.from('creator_payout_exclusions').select('creator_id').eq('creator_id',creatorId).maybeSingle();
     if (excluded.error) throw excluded.error;
@@ -101,7 +101,7 @@ export async function liveBilling(req:Request,body:any,client?:{creator_id:strin
       return slug?json({url:site+'/join.html?coach='+encodeURIComponent(slug)}):json({error:'Publish your creator page first.'},409);
     }
     if (buying) {
-      const plan=body.plan as 'week'|'year'|'once';
+      const plan=body.plan as 'week'|'year';
       const prices=await pricing();
       const cents=prices[plan];
       const changed=()=>json({error:'The offer has changed. Review the current price before continuing.',changed:true},409);
@@ -118,27 +118,18 @@ export async function liveBilling(req:Request,body:any,client?:{creator_id:strin
           if (saved.error) throw saved.error;
         }
       }
-      async function checkout(interval: 'week' | 'year' | 'once', cents: number) {
+      async function checkout(interval: 'week' | 'year', cents: number) {
         const session = await stripe('checkout/sessions', {
-          mode: interval === 'once' ? 'payment' : 'subscription',
-          ...(interval === 'once' ? {
-            'invoice_creation[enabled]':'true',
-            'invoice_creation[invoice_data][metadata][creator_id]':creatorId,
-            'invoice_creation[invoice_data][metadata][coachline_plan]':'one_time',
-            'customer_creation':'always',
-            ...(platformSales ? {} : {'payment_intent_data[transfer_data][destination]':account,
-            'payment_intent_data[transfer_data][amount]':String(Math.round(cents*0.8))})
-          } : {
-            'line_items[0][price_data][recurring][interval]':interval,
-            'subscription_data[metadata][creator_id]':creatorId,
-            ...(platformSales ? {} : {'subscription_data[transfer_data][destination]':account,
-            'subscription_data[transfer_data][amount_percent]':'80'})
-          }) as Record<string,string>,
+          mode:'subscription',
+          'line_items[0][price_data][recurring][interval]':interval,
+          'subscription_data[metadata][creator_id]':creatorId,
+          ...(platformSales ? {} : {'subscription_data[transfer_data][destination]':account,
+            'subscription_data[transfer_data][amount_percent]':'80'}) as Record<string,string>,
           'line_items[0][quantity]': '1',
           'line_items[0][price_data][currency]': 'usd',
           'line_items[0][price_data][unit_amount]': String(cents),
-          'line_items[0][price_data][product_data][name]':interval==='once'?'Coachline lifetime training':interval==='year'?'Coachline annual coaching':'Coachline weekly coaching',
-          'line_items[0][price_data][product_data][description]':interval==='once'?'Lifetime access to meal scans, workout guidance, and coach messaging.':'Meal scans, workout guidance, and coach messaging.',
+          'line_items[0][price_data][product_data][name]':interval==='year'?'Coachline annual coaching':'Coachline weekly coaching',
+          'line_items[0][price_data][product_data][description]':'Meal scans, workout guidance, and coach messaging.',
           'metadata[creator_id]': creatorId,
           'metadata[coachline_plan]': interval,
           client_reference_id:clientRef,

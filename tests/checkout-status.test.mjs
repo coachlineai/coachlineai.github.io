@@ -27,7 +27,7 @@ function setup({plan='once',paid=true,refunded=false,subscription=null,testKey,a
 test('sandbox uses only a test key and never creates a live purchase',async()=>{
   for(const key of [undefined,'sk_live_example','sk_test_example']){
     const f=setup({testKey:key});
-    const response=await f.post({action:'preview',plan:'once',attempt:crypto.randomUUID()});
+    const response=await f.post({action:'preview',plan:'year',attempt:crypto.randomUUID()});
     const result=await response.json();
     if(key==='sk_test_example') assert.match(result.url,/checkout.stripe.com/); else assert.equal(result.demo,true);
     assert.equal(f.row.state,'pending');

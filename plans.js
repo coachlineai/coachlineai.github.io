@@ -11,9 +11,9 @@ if(ticket||offer){
 }
 let liveMode=false, simulating=preview, needsConsent=false;
 const consent=document.querySelector("#agree");consent.onchange=()=>showTerms();
-let prices, available=false, selected=preview && ['once','year','week'].includes(params.get('plan'))?params.get('plan'):'once';
+let prices, available=false, selected=preview && params.get('plan')==='week'?'week':'year';
 const currency=cents=>new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(cents/100);
-const titles={year:'Annual coaching',week:'Weekly coaching',once:'One-time payment'};
+const titles={year:'Annual coaching',week:'Weekly coaching'};
 function checkoutUrl(value){
   try{const url=new URL(value);return url.origin==='https://checkout.stripe.com' && /^\/(c|g)\/pay\/[^/]+/.test(url.pathname) ? url.href : null;}catch{return null;}
 }
@@ -28,46 +28,23 @@ async function billing(action,extra={}){
 }
 function showTerms(){
   const amount=currency(prices[selected]);
-  document.querySelector('#terms').textContent=selected==='once'?amount+' billed once.':amount+' billed every '+selected+'. Renews until canceled.';
+  document.querySelector('#terms').textContent=amount+' billed every '+selected+'. Renews until canceled.';
   pay.disabled=!available || (needsConsent&&!consent.checked);
 }
 function draw(){
   plans.replaceChildren();
-  if(!prices[selected])selected='year';
-  for(const id of ['once','year','week']){
-    const amount=prices[id];if(!Number.isInteger(amount)||amount<50)continue;
-    const card=document.createElement('div');card.className='card'+(id==='once'?' highlight':'');
-    const launch=id==='once' && !liveMode && !legacy && amount===9999;
-    const remaining=Number.isInteger(prices.remaining)?' · '+prices.remaining+' left':'';
-    card.innerHTML=(launch?'<div class="ribbon">Launch offer · First 5 buyers'+remaining+'</div>':'')+
-      '<label><input type="radio" name="plan"><span><strong></strong><small class="caption"></small></span><b class="amount"></b></label><details><summary>Plan details</summary><ul></ul></details>';
+  for(const id of ['year','week']){
+    const amount=prices[id];
+    if(!Number.isInteger(amount)||amount<50)continue;
+    const card=document.createElement('div');
+    card.className='card';
+    card.innerHTML='<label><input type="radio" name="plan"><strong></strong><b class="amount"></b></label>';
     card.querySelector('strong').textContent=titles[id];
-    const caption=card.querySelector('.caption');
-    caption.textContent=id==='once'?'Lifetime access to your AI coach.':id==='week'?currency(amount*4)+' over four weeks':'A full year of meal scans, workouts, and coach messaging.';
-    const price=card.querySelector('.amount');
-    price.textContent=currency(amount)+(id==='week'?' / wk':id==='year'?' / yr':'');
-    const annualDiscount=id==='year' && Number.isInteger(prices.reference) && Math.round(prices.reference/12)===amount;
-    if(launch || annualDiscount){
-      const reference=launch?12000:prices.reference;
-      card.classList.add('discounted-plan');
-      const regular=document.createElement('s');regular.textContent=currency(reference);
-      regular.setAttribute('aria-label','Regular price '+currency(reference));
-      const current=document.createElement('span');current.textContent=price.textContent;
-      const discount=document.createElement('small');discount.className='discount';discount.textContent=launch?'Save '+currency(reference-amount):'91.67% off';
-      price.replaceChildren(regular,' ',current,' ',discount);
-    }
-    const radio=card.querySelector('input');radio.value=id;radio.checked=id===selected;
+    card.querySelector('.amount').textContent=currency(amount)+(id==='week'?' / wk':' / yr');
+    const radio=card.querySelector('input');
+    radio.value=id;
+    radio.checked=id===selected;
     radio.onchange=()=>{selected=id;showTerms();};
-    const list=card.querySelector('ul');
-    for(const item of ['Calorie tracking and meal scans','Gym equipment scans and workout guidance','Messaging with your AI coach','Unlimited AI coach calls']){
-      const li=document.createElement('li'), mark=document.createElement('span');
-      const calling=item.startsWith('Unlimited'),excluded=calling && id!=='once';
-      mark.textContent=excluded?'✕':'✓';mark.setAttribute('aria-hidden','true');li.append(mark);
-      const text=document.createElement(excluded?'s':'bdi');text.textContent=item;li.append(text);
-      if(excluded){li.className='excluded';li.append(' · Excluded');}
-      else if(calling)li.append(' · When calling launches');
-      list.append(li);
-    }
     plans.append(card);
   }
   showTerms();
@@ -83,7 +60,7 @@ async function refreshVerification(){
 setInterval(refreshVerification,15000);
 document.addEventListener('visibilitychange',refreshVerification);
 async function load(){
-  if(preview){sessionStorage.removeItem('coachline-preview-line');prices={week:799,year:3199,once:9999,reference:38388};available=true;pay.textContent='Preview checkout';note.textContent='Try checkout without making a payment.';}
+  if(preview){sessionStorage.removeItem('coachline-preview-line');prices={week:799,year:3199};available=true;pay.textContent='Preview checkout';note.textContent='Try checkout without making a payment.';}
   else if(legacy){
     throw Error('Text your coach for your current pilot checkout link.');
   }else if(ticket||offer){

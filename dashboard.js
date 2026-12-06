@@ -5,7 +5,7 @@ import {initSettings, showSettingsTab} from './settings.js?v=call-settings-2';
 import {renderClientTest} from './client-test.js?v=draftqr1';
 import {db,requireUser,accountPage,publicLink,protectRestoredPage} from './supabase-client.js';
 import { initCoach } from './coach.js?v=call-settings-2';
-import {initBilling} from './billing.js?v=open-enrollment';
+import {initBilling} from './billing.js?v=recurring-plans';
 import { initIncome } from './income.js?v=receipts1';
 import { showClients } from './clients.js?v=targets2';
 const $=s=>document.querySelector(s);let user,page,profile;

@@ -37,7 +37,7 @@ async function checkout(creator, plan, returnedAccount=platform) {
 }
 
 test('Mathias coaching sales stay on the verified platform account',async()=>{
-  for (const plan of ['week','year','once']){
+  for (const plan of ['week','year']){
     const {status,fields}=await checkout(mathias,plan);
     assert.equal(status,200);
     assert.equal(fields.get('metadata[creator_id]'),mathias);
@@ -47,7 +47,7 @@ test('Mathias coaching sales stay on the verified platform account',async()=>{
 });
 
 test('other creators retain destination charges even when the request claims to be Mathias',async()=>{
-  for(const [plan,cents] of [['week','80'],['once','7999']]){
+  for(const [plan,cents] of [['week','80'],['year','80']]){
     const {status,fields}=await checkout('other',plan);
     assert.equal(status,200);
     const prefix=plan==='once'?'payment_intent_data':'subscription_data';

@@ -21,10 +21,10 @@ test('only a completed, verified and consenting client can activate a sandbox pl
  }
  const f=fixture();assert.equal((await f.request('intake-simulate')).status,200);assert.equal(f.recorded[0].selected,'year');assert.equal(f.recorded[0].client,'client');assert.equal(f.calls.length,0);
 });
-test('hosted checkout uses a test key and the intake owner, equally for all three plans',async()=>{
- for(const [plan,expectedCents] of [['once',9999],['year',3199],['week',799]]){
+test('hosted checkout uses a test key and the intake owner, equally for both recurring plans',async()=>{
+ for(const [plan,expectedCents] of [['year',3199],['week',799]]){
   const f=fixture({key:'sk_test_fixture'});assert.equal((await f.request('intake-checkout',{plan,expectedCents,creator_id:'spoofed'})).status,200);
-  const {opts}=f.calls[0];assert.equal(opts.headers.Authorization,'Bearer sk_test_fixture');assert.equal(opts.body.get('metadata[creator_id]'),'creator');assert.equal(opts.body.get('mode'),plan==='once'?'payment':'subscription');assert.equal(f.recorded.length,0);
+  const {opts}=f.calls[0];assert.equal(opts.headers.Authorization,'Bearer sk_test_fixture');assert.equal(opts.body.get('metadata[creator_id]'),'creator');assert.equal(opts.body.get('mode'),'subscription');assert.equal(f.recorded.length,0);
  }
 });
 test('live keys and legacy direct payment links cannot open checkout during the pilot',async()=>{
@@ -43,10 +43,14 @@ test('checkout and payment simulation enforce adult eligibility and photo permis
  assert.deepEqual(await (await fixture({photos:false}).request('intake-prices')).json(),{reviewPhotos:true});
 });
 
-test('real clients must confirm live checkout, cannot simulate, and can request all three offers',async()=>{
+test('real clients must confirm live checkout, cannot simulate, and can request both recurring offers',async()=>{
  const f=fixture({self:false});
  assert.equal((await f.request('intake-simulate')).status,409);
  assert.equal((await f.request('intake-checkout')).status,409);
- for(const plan of ['once','year','week'])assert.equal((await (await f.request('intake-checkout',{plan,liveConsent:true})).json()).live,true);
+ for(const plan of ['year','week'])assert.equal((await (await f.request('intake-checkout',{plan,liveConsent:true})).json()).live,true);
  assert.equal(f.recorded.length,0);
+});
+
+test('retired lifetime checkout is blocked before contacting Stripe',async()=>{
+ for(const self of [true,false]){const f=fixture({self}); assert.equal((await f.request('intake-checkout',{plan:'once',liveConsent:true})).status,400); assert.equal(f.calls.length,0);}
 });

@@ -7,7 +7,6 @@ const site = 'https://coachlineai.github.io';
 const headers = {'Access-Control-Allow-Origin':site,'Access-Control-Allow-Headers':'content-type, apikey','Cache-Control':'no-store'};
 const reply = (data:unknown,status=200) => Response.json(data,{status,headers});
 const offers = {
-  once:{name:'Coachline lifetime training',amount:9999},
   year:{name:'Coachline annual coaching',amount:3199},
   week:{name:'Coachline weekly coaching',amount:799}
 };
@@ -20,9 +19,9 @@ async function sandbox(plan:Plan,attempt:string) {
   if (!/^(sk|rk)_test_/.test(key)) return reply({demo:true});
   const offer=offers[plan];
   const session=await stripeClient(key).checkout.sessions.create({
-    mode:plan==='once'?'payment':'subscription',
+    mode:'subscription',
     line_items:[{quantity:1,price_data:{currency:'usd',unit_amount:offer.amount,
-      product_data:{name:offer.name},...(plan==='once'?{}:{recurring:{interval:plan}})}}],
+      product_data:{name:offer.name},recurring:{interval:plan}}}],
     metadata:{coachline_preview:'yes',plan},
     cancel_url:site+'/plans.html#preview&plan='+plan,
     success_url:site+'/payment.html#session={CHECKOUT_SESSION_ID}'
@@ -71,7 +70,7 @@ async function reconcile(id:string,stripe:Stripe) {
 
 async function confirmPilot(s:Stripe.Checkout.Session){
   const m=s.metadata;
-  if(s.livemode||m?.coachline_pilot!=='v1'||m.opt_in!=='yes'||!Object.hasOwn(offers,m.plan)||s.currency!=='usd'||s.amount_total!==Number(m.cents))return null;
+  if(s.livemode||m?.coachline_pilot!=='v1'||m.opt_in!=='yes'||!(m.plan==='once'||Object.hasOwn(offers,m.plan))||s.currency!=='usd'||s.amount_total!==Number(m.cents))return null;
   if(s.payment_status!=='paid')return {sandbox:true,state:s.status==='expired'?'ended':'pending'};
   const database=db();
   const record=await database.from('coach_client_intake').select('phone,creator_id').eq('client_key',m.client_id).eq('creator_id',m.creator_id).single();

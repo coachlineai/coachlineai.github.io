@@ -5,7 +5,6 @@ export async function initBilling(user, updateIncome) {
   const setup = byId('stripe-help');
   const price = byId('coach-price');
   const annualPrice = byId('annual-price');
-  const oneTimePrice = byId('one-time-price');
   const save = byId('save-price');
   const checkout = byId('coach-checkout');
   const feedback = byId('price-status');
@@ -84,11 +83,10 @@ export async function initBilling(user, updateIncome) {
   }
   annualPrice.addEventListener('input',updateAnnualPreview);
   const loadPrice=async()=>{
-    const {data,error}=await db.from('coach_pricing').select('weekly_cents,annual_cents,one_time_cents').eq('creator_id',user.id).maybeSingle();
+    const {data,error}=await db.from('coach_pricing').select('weekly_cents,annual_cents').eq('creator_id',user.id).maybeSingle();
     if (error) throw error;
     price.value=((data?.weekly_cents ?? 799)/100).toFixed(2);
     annualPrice.value=((data?.annual_cents ?? 38388)/100).toFixed(2);
-    oneTimePrice.value='99.99';
     price.disabled=annualPrice.disabled=false;updateAnnualPreview();save.querySelector('button').disabled=false;
   };
   loadPrice().catch(()=>{feedback.textContent='Could not load pricing. Reload to retry.';});
