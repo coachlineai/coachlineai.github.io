@@ -1,4 +1,3 @@
-import {annualTrialSummary} from '../supabase/functions/_shared/trial-summary.ts';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {stripTypeScriptTypes} from 'node:module';
@@ -6,7 +5,7 @@ import {test} from 'node:test';
 import vm from 'node:vm';
 
 const source=readFileSync(new URL('../supabase/functions/creator-billing/live.ts', import.meta.url),'utf8')
-  .replace(/^import .*;$/gm,'').replace('export async function','async function');
+  .replace(/^import .*;$/m,'').replace('export async function','async function');
 const mathias='2f6745cc-a8bc-4cfc-a309-6d0a76983574';
 const platform='acct_1UepI00MLlbZWRqc';
 
@@ -30,7 +29,7 @@ async function checkout(creator, plan, returnedAccount=platform) {
       settings:{payouts:{schedule:{interval:'monthly',monthly_anchor:15}}}});
   };
   const run=vm.runInNewContext(stripTypeScriptTypes(source)+'\nliveBilling',{
-    annualTrialSummary,createClient:()=>db,Response,URLSearchParams,fetch,crypto,TextEncoder,
+    createClient:()=>db,Response,URLSearchParams,fetch,crypto,TextEncoder,
     Deno:{env:{get:n=>n==='STRIPE_SECRET_KEY'?'sk_live_fixture':'fixture'}}
   });
   const response=await run(new Request('https://example.test'),{action:'intake-checkout',plan,expectedCents:{once:9999,year:3199,week:799}[plan],creator_id:mathias},{creator_id:creator,phone:'fixture',client_key:'fixture'});
@@ -42,7 +41,6 @@ test('Mathias coaching sales stay on the verified platform account',async()=>{
     const {status,fields}=await checkout(mathias,plan);
     assert.equal(status,200);
     assert.equal(fields.get('metadata[creator_id]'),mathias);
-    assert.equal(fields.get('custom_text[submit][message]'),plan==='year'?'Annual coaching: $31.99\nDeferred during your 3-day trial: −$31.99\nDue today: $0.00\nAfter 3 days: $31.99 per year unless you cancel.':null);
     assert.equal(fields.get('subscription_data[trial_period_days]'),plan==='year'?'3':null);
     assert.ok(![...fields.keys()].some(key=>key.includes('transfer_data')));
   }

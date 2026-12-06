@@ -1,4 +1,3 @@
-import {annualTrialSummary} from '../supabase/functions/_shared/trial-summary.ts';
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {readFileSync} from 'node:fs';
@@ -13,7 +12,7 @@ function fixture({ready=true,key='',record=true,birth='1994-01-01',photos=true,s
    rpc(name,args){if(name==='confirm_test_checkout')recorded.push(args);return {data:({launch_self_test:self,pilot_client_ready:ready,coach_has_paid_access:false,pilot_contact_line:'test-line',pilot_lifetime_quote:9999})[name]}}
  };
  const fetch=async(url,opts)=>{calls.push({url,opts});return Response.json({id:'cs_test_example',livemode:false,url:'https://checkout.stripe.com/c/pay/example'})};
- vm.runInNewContext(stripTypeScriptTypes(source),{liveBilling:()=>Response.json({live:true}),annualTrialSummary,createClient:()=>db,fetch,URLSearchParams,Response,Deno:{env:{get:n=>n==='STRIPE_TEST_SECRET_KEY'?key:n==='STRIPE_TEST_WEBHOOK_SECRET'?'whsec_fixture':'sk_live_ignored'},serve:fn=>serve=fn}});
+ vm.runInNewContext(stripTypeScriptTypes(source),{liveBilling:()=>Response.json({live:true}),createClient:()=>db,fetch,URLSearchParams,Response,Deno:{env:{get:n=>n==='STRIPE_TEST_SECRET_KEY'?key:n==='STRIPE_TEST_WEBHOOK_SECRET'?'whsec_fixture':'sk_live_ignored'},serve:fn=>serve=fn}});
  return {recorded,calls,request:(action,extra={})=>serve(new Request('https://example.test',{method:'POST',body:JSON.stringify({ticket,action,plan:'year',expectedCents:3199,consent:true,...extra})}))};
 }
 test('only a completed, verified and consenting client can activate a sandbox plan',async()=>{

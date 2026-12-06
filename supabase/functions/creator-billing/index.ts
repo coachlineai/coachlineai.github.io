@@ -1,4 +1,3 @@
-import {annualTrialSummary} from '../_shared/trial-summary.ts';
 import {liveBilling} from './live.ts';
 import {createClient} from 'npm:@supabase/supabase-js@2.49.8';
 
@@ -56,8 +55,8 @@ Deno.serve(async req=>{
       'metadata[coachline_pilot]':'v1','metadata[client_id]':c.client_key,'metadata[creator_id]':c.creator_id,'metadata[plan]':plan,'metadata[cents]':String(prices[plan]),'metadata[opt_in]':'yes',
       success_url:site+'/payment.html#session={CHECKOUT_SESSION_ID}',cancel_url:site+'/plans.html'};
     fields['line_items[0][price_data][recurring][interval]']=plan;
-    if(plan==='year'){fields['subscription_data[trial_period_days]']='3';fields['metadata[annual_trial_cents]']=String(prices.year);fields['custom_text[submit][message]']=annualTrialSummary(prices.year);}
-    const res=await fetch('https://api.stripe.com/v1/checkout/sessions',{method:'POST',headers:{Authorization:'Bearer '+key,'Idempotency-Key':[plan==='year'?'pilot-v3':'pilot-v2',c.client_key,plan,prices[plan],Math.floor(Date.now()/3600000)].join('-')},body:new URLSearchParams(fields)});
+    if(plan==='year'){fields['subscription_data[trial_period_days]']='3';fields['metadata[annual_trial_cents]']=String(prices.year);}
+    const res=await fetch('https://api.stripe.com/v1/checkout/sessions',{method:'POST',headers:{Authorization:'Bearer '+key,'Idempotency-Key':['pilot-v2',c.client_key,plan,prices[plan],Math.floor(Date.now()/3600000)].join('-')},body:new URLSearchParams(fields)});
     if(!res.ok)return json({error:'The Stripe sandbox could not open checkout. Please retry.'},502);
     const session=await res.json();
     if(session.livemode!==false||!session.id?.startsWith('cs_test_'))throw Error('Unexpected checkout mode');

@@ -28,9 +28,6 @@ async function billing(action,extra={}){
 }
 function showTerms(){
   const amount=currency(prices[selected]);
-  document.querySelector('#trial-math').hidden=selected!=='year';
-  document.querySelector('#annual-cost').textContent=amount;
-  document.querySelector('#deferred-cost').textContent='−'+amount;
   document.querySelector('#terms').textContent=selected==='year'?'3 days free, then '+amount+' per year. Renews annually until canceled.':amount+' billed weekly starting today. Renews until canceled.';
   pay.disabled=!available || (needsConsent&&!consent.checked);
 }
@@ -90,7 +87,7 @@ async function load(){
     const hasLine=/^\+[1-9]\d{7,14}$/.test(result.coachPhone);
     if(hasLine)messages.href='sms:'+result.coachPhone;
     if(result.active){
-      available=false;plans.replaceChildren();pay.hidden=true;document.querySelector('#trial-math').hidden=true;
+      available=false;plans.replaceChildren();pay.hidden=true;
       document.querySelector('#terms').textContent='';
       note.textContent='Your coaching plan is active. Return to your conversation to get started.';
       messages.hidden=!hasLine;return;
