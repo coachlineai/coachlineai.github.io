@@ -1,3 +1,4 @@
+import {slowReplyNotice,waitNoticeCopy} from '../_shared/wait-notice.ts';
 import {prepareVoiceNote,selectReplyVoice} from '../coach-inbound/voice-note.ts';
 import {spokenReply,voiceLinks} from '../_shared/reply-speech.ts';
 import {hipGreeting,reminderPreferences,repeatOpenerInstruction,addReminderOpener} from '../_shared/personality.ts';
@@ -200,6 +201,7 @@ async function progressLink(db:any,client:string,view:string){
 async function process(j:any){
   const update=(values:any)=>read(db.from('coaching_jobs').update(values).eq('id',j.id).eq('lease',j.lease).select('id').single());
   let sending=false,linkStep=false;
+  let finishNotice:(()=>Promise<void>)|undefined;
   async function permitsReply(){
     if(j.kind==='creator_message'){
       if(!await read(db.rpc('creator_delivery_allowed',{client:j.client_id,manual:j.input.manual===true})))return false;
@@ -297,6 +299,26 @@ async function process(j:any){
         if(!indicator.ok)console.warn('Starter typing indicator declined',indicator.status);
       }catch{console.warn('Starter typing indicator unavailable');}
     }
+    let reservedVoice:string|null|undefined;
+    let firstVoiceKnown=false;
+    if(j.input?.replyReceivedAt && !j.input.linkOnly && !j.wait_notice_claimed_at && !j.input.waitNoticeSent && j.cursor_index===0){
+      // For these replies the first item is always conversational. Reserve the
+      // same format the delivery loop will use, including mixed voice/text modes.
+      if(c.voice_imessage && (j.input.allergyPrompt || j.input.planPart || j.input.receipt || j.input.message)){
+        reservedVoice=await selectReplyVoice(db,c.client_key,c.creator_id,'imessage','job:'+j.id+':0');
+        if(reservedVoice===undefined)throw Error('Retry voice routing');
+        firstVoiceKnown=true;
+      }
+      finishNotice=slowReplyNotice(async()=>{
+        if(!await permitsReply() || !await canSend(c,dedicated))return;
+        const claim=await read(db.from('coaching_jobs').update({wait_notice_claimed_at:new Date().toISOString()})
+          .eq('id',j.id).eq('lease',j.lease).is('wait_notice_claimed_at',null).select('id').maybeSingle());
+        if(!claim)return;
+        await fetch('https://api.sendblue.co/api/send-message',{method:'POST',signal:AbortSignal.timeout(4000),
+          headers:{'Content-Type':'application/json','sb-api-key-id':Deno.env.get('SENDBLUE_API_KEY_ID')!,'sb-api-secret-key':Deno.env.get('SENDBLUE_API_SECRET_KEY')!},
+          body:JSON.stringify({number:c.phone,from_number:coach.phone_line,content:waitNoticeCopy(hipGreeting(coach.published_style,c.sex),j.input.replyLanguage,!!reservedVoice)})});
+      },Math.max(0,8000-(Date.now()-j.input.replyReceivedAt)));
+    }
     let batch:Message[];
     if(j.messages)batch=j.messages;
     else if(c.daily_step==='allergies' && j.job_key==='starter'){batch=await messages({...j,input:{allergyPrompt:true}},c,coach.published_style);}
@@ -357,13 +379,14 @@ async function process(j:any){
       const speech=!batch[i].textOnly && !['workout','meal'].includes(batch[i].kind) && !batch[i].hostedMedia && !j.input?.manual && !batch[i].linkOnly && c.voice_imessage && batch[i].kind!=='dashboard' ? spokenReply(content,Infinity) : null;
       const voiceTurn=j.input?.voiceTurn;
       const eventKey=voiceTurn?'chat:'+voiceTurn:'job:'+j.id+':'+i;
-      const voice=speech?await selectReplyVoice(db,c.client_key,c.creator_id,'imessage',eventKey):null;
+      const voice=speech?i===0 && firstVoiceKnown?reservedVoice:await selectReplyVoice(db,c.client_key,c.creator_id,'imessage',eventKey):null;
       if(voice===undefined)throw Error('Retry voice routing');
       // If the recipient or creator has since turned voice off, retire an audio-only retry.
       if(!batch[i].linkOnly && voiceTurn && j.input.requireAudio && !voice){
         await read(db.from('coach_phone_turns').update({state:'voice_cancelled'}).eq('handle',voiceTurn).in('state',['processing','voice_queued']));
         await update({state:'done',lease:null});return;
       }
+      if(i===0)reservedVoice=voice;
       const note=voice && speech && await prepareVoiceNote(db,c.client_key,c.creator_id,voice,speech.script || (speech.links?'Here’s the link you asked for.':''),generate,j.input?.replyLanguage);
       if(voice && !note)throw Error('Retry audio preparation');
       async function textContent(){
@@ -388,6 +411,7 @@ async function process(j:any){
       if(note && !await canSend(c,dedicated)){await update({state:'queued',lease:null,next_at:new Date(Date.now()+3600000)});return;}
       if(j.input?.goalMilestone && !await goalStillCurrent()){await update({state:'done',lease:null});return;}
       if(await skipIfTakenOver())return;
+      await finishNotice?.();
       await update({state:'sending'});
       sending=true;
       const response=await send(fields);
@@ -416,7 +440,7 @@ async function process(j:any){
         .eq('handle',j.input.voiceTurn).in('state',['processing','voice_queued']));
     }
     if(review)await activity(db,j.client_id,'review:'+j.id,'attention',sending?'Delivery unconfirmed. Check the messaging conversation before resending.':'This coaching update needs trainer review.');
-  }
+  }finally{await finishNotice?.();}
 }
 Deno.serve(async req=>{
   const token=req.headers.get('x-worker-token');

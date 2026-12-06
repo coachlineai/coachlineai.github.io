@@ -1,3 +1,4 @@
+import {slowReplyNotice,waitNoticeCopy} from '../_shared/wait-notice.ts';
 import {startingPhotoReminder,planReminder,mealPhotoSlot} from '../_shared/follow-through.ts';
 import {sendblueMediaUrl,mediaBytes} from './inbound-media.ts';
 import {isVoiceAttachment,readVoiceAttachment} from './incoming-voice.ts';
@@ -172,15 +173,6 @@ Deno.serve(async req => {
   }
 });
 
-// The client may never see the native indicator. Only acknowledge slow answers.
-function slowReplyNotice(send:()=>Promise<unknown>,delay=8000){
-  let pending:Promise<unknown>|undefined;
-  const timer=setTimeout(()=>{
-    pending=send().catch(()=>console.warn('Wait notice delivery unconfirmed'));
-  },delay);
-  return async()=>{clearTimeout(timer);await pending;};
-}
-
 function completionText(text:string){
   return /^(?:done|i(?:['’]m| am) done|i did it|all done|(?:i (?:just )?)?(?:finished|completed|did)(?: (?:the|my))? (?:onboarding|profile|setup)|onboarding (?:done|complete))[.!✅\s]*$/iu.test(text);
 }
@@ -264,31 +256,38 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
     const canSpeak=await read(db.rpc('reserve_setup_reply',{owner_id:owner,sender,stage_name:stageName,inbound_handle:m.message_handle}));
     if(typeof canSpeak!=='boolean')throw Error('Setup reply decision unavailable');
     if(canSpeak)await sendPart('welcome',async()=>{
-      const hip=Boolean(hipGreeting(style));
-      const seen=await read(db.rpc('onboarding_link_seen',{owner_id:owner,sender,stage_name:stageName}));
-      let script:string;
-      if(stageName==='review')script='Your profile is saved. Tap the link to review your photo permission and continue to plans.';
-      else if(stageName==='payment')script='Your profile is saved. Tap the link to choose your coaching plan and finish checkout.';
-      else if(seen)script=await onboardingNudge(caption,hip,direct);
-      else {
-        let opener=hip?'Let’s freaking gooo!':'Welcome!';
-        try{
-          const result=await generate([{text:hip?'Hip, upbeat gym partner':'Warm, friendly fitness coach'}],
-            'Write only a short welcoming exclamation in the specified tone. Maximum six words. No names, age, questions, directions, links or coaching advice.',
-            {type:'OBJECT',properties:{opener:{type:'STRING'}},required:['opener']},4000);
-          if(typeof result.opener==='string' && /^[\p{L} ’'!,.-]{2,45}$/u.test(result.opener) && result.opener.trim().split(/\s+/).length<=6)opener=result.opener.trim();
-        }catch{/* Use the matching local greeting if generation times out. */}
-        script=opener+' I’m your AI coach. '+(direct?'If you’re 18 or older, tap the link I’m sending to confirm and start onboarding.':'Tap the link I’m sending and let’s get your onboarding started!');
-      }
       async function currentVoice():Promise<string|null>{
         const row=await db.from('creator_elevenlabs_voices').select('voice_id').eq('creator_id',owner).eq('enabled',true).maybeSingle();
         if(row.error)throw Error('Voice lookup unavailable');
         return row.data?.voice_id || null;
       }
       const voice=supportsIndicators(m.service)?await currentVoice():null;
-      const mediaUrl=voice?await renderVoiceNote(voice,script,generate,currentVoice):null;
-      if(voice && !mediaUrl)throw Error('Welcome audio unavailable');
-      await sendCoachMessages(sender,m.to_number,mediaUrl?'':script,'',mediaUrl||'');
+      const finish=slowReplyNotice(async()=>{
+        if(voice && await currentVoice()!==voice)return;
+        await sendCoachMessages(sender,m.to_number,waitNoticeCopy(hipGreeting(style),'en',!!voice),'');
+      },Math.max(0,8000-(Date.now()-receivedAt)));
+      try{
+        const hip=Boolean(hipGreeting(style));
+        const seen=await read(db.rpc('onboarding_link_seen',{owner_id:owner,sender,stage_name:stageName}));
+        let script:string;
+        if(stageName==='review')script='Your profile is saved. Tap the link to review your photo permission and continue to plans.';
+        else if(stageName==='payment')script='Your profile is saved. Tap the link to choose your coaching plan and finish checkout.';
+        else if(seen)script=await onboardingNudge(caption,hip,direct);
+        else {
+          let opener=hip?'Let’s freaking gooo!':'Welcome!';
+          try{
+            const result=await generate([{text:hip?'Hip, upbeat gym partner':'Warm, friendly fitness coach'}],
+              'Write only a short welcoming exclamation in the specified tone. Maximum six words. No names, age, questions, directions, links or coaching advice.',
+              {type:'OBJECT',properties:{opener:{type:'STRING'}},required:['opener']},4000);
+            if(typeof result.opener==='string' && /^[\p{L} ’'!,.-]{2,45}$/u.test(result.opener) && result.opener.trim().split(/\s+/).length<=6)opener=result.opener.trim();
+          }catch{/* Use the matching local greeting if generation times out. */}
+          script=opener+' I’m your AI coach. '+(direct?'If you’re 18 or older, tap the link I’m sending to confirm and start onboarding.':'Tap the link I’m sending and let’s get your onboarding started!');
+        }
+        const mediaUrl=voice?await renderVoiceNote(voice,script,generate,currentVoice):null;
+        if(voice && !mediaUrl)throw Error('Welcome audio unavailable');
+        await finish();
+        await sendCoachMessages(sender,m.to_number,mediaUrl?'':script,'',mediaUrl||'');
+      }finally{await finish();}
     });
     await sendPart('link',async()=>{await sendCoachMessages(sender,m.to_number,link,'');});
   }
@@ -490,15 +489,12 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
   }
   let finishVoiceNotice:(()=>Promise<void>)|undefined;
   let noticeAttempted=false;
-  async function sendVoiceNotice(){
+  async function sendVoiceNotice(voice=true){
     if(noticeAttempted)return;
     noticeAttempted=true;
     const current=await db.from('coach_client_intake').select('creator_takeover,coaching_paused,coaching_processing_consent_at').eq('client_key',profile.client_key).single();
     if(current.error || !current.data?.coaching_processing_consent_at || current.data.creator_takeover || current.data.coaching_paused)return;
-    const message=replyLanguage==='es'?'¡Te leí! Dame un segundo, te mando un audio.':
-      replyLanguage==='fr'?'Bien reçu ! Je te prépare un vocal.':
-      hipGreeting(pilot.published_style,profile.sex)==='Whassup bro!'?'Got you, bro. Give me a sec on that voice note.':
-      hipGreeting(pilot.published_style)?'Got you! Give me a sec on that voice note.':'Got your message. Give me a moment for the voice note.';
+    const message=waitNoticeCopy(hipGreeting(pilot.published_style,profile.sex),replyLanguage,voice);
     await deliverCoachMessages(sender,pilot.phone_line,message,'');
   }
   const remainingWait=()=>Math.max(0,8000-(Date.now()-receivedAt));
@@ -738,7 +734,7 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
           await activity(db,id,'meal-log:'+m.message_handle,'meal_log',estimate.name,{kcal,workout_date:clock?.day||null,meal_nutrients:{protein,carbs,fat,slot}});
           if(profile.daily_step){
             const receipt='✅ '+(slot||'Meal')+' · '+estimate.name+'\nEstimated '+kcal+' kcal · Protein '+protein+' g · Carbs '+carbs+' g · Fat '+fat+' g';
-            await read(db.from('coaching_jobs').upsert({client_id:id,job_key:'meal-receipt:'+m.message_handle,kind:'reply',input:{receipt}},{onConflict:'client_id,job_key',ignoreDuplicates:true}));
+            await read(db.from('coaching_jobs').upsert({client_id:id,job_key:'meal-receipt:'+m.message_handle,kind:'reply',input:{receipt,replyReceivedAt:receivedAt}},{onConflict:'client_id,job_key',ignoreDuplicates:true}));
             await read(db.from('coach_phone_turns').update({state:'accepted',answer:receipt}).eq('handle',m.message_handle));
             return done();
           }
@@ -755,7 +751,7 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
     return done();
   }
   try {
-    const captured=!voiceUrl && await captureCycle(db,client.data,caption,media,m.message_handle,loadPhoto);
+    const captured=!voiceUrl && await captureCycle(db,client.data,caption,media,m.message_handle,loadPhoto,receivedAt);
     if(typeof captured==='string' && captured!=='achievement'){await sendCoachMessages(sender,pilot.phone_line,captured,'');return done();}
     if(captured){if(captured==='achievement' || (typeof captured==='object' && captured.reaction && supportsIndicators(m.service)))await reactToPhoto(pilot.phone_line,m.primary_message_handle||m.message_handle,m.part_index,captured==='achievement'?'🔥':captured.reaction);await beginPaidTyping();return done();}
   } catch {return new Response(null,{status:503});}
@@ -775,6 +771,7 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
   let phase='generation_failed';
   try {
     if(voiceUrl){
+      const finishTranscriptionNotice=slowReplyNotice(()=>sendVoiceNotice(false),remainingWait());
       let transcript='';
       let retry='I couldn’t read that voice note. Send a shorter recording or type your question here.';
       try{
@@ -786,7 +783,7 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
           transcript=result.transcript.trim();
           retry='I couldn’t make out the words in that voice note. Can you record it again or type your question?';
         }
-      }catch{ /* An unreadable recording can be retried as a new message. */ }
+      }catch{ /* An unreadable recording can be retried as a new message. */ }finally{await finishTranscriptionNotice();}
       if(!transcript){
         await finishWaitNotice();
         phase='delivery_unconfirmed';
@@ -803,7 +800,7 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
       const typedOnly=/^(?:COACH (?:ON|OFF)|VOICE OFF|PHOTOS OFF|STOP|STOPALL|UNSUBSCRIBE|CANCEL|END|QUIT|START|HELP)$/.test(command);
       const captured=/^VOICE (?:ON|YES)$/.test(command)?'Your coach’s reply format applies automatically. Send your coaching question here.':
         typedOnly?'To use that command, type '+command+' in this conversation.':
-        await captureCycle(db,client.data,question,'',m.message_handle,loadPhoto);
+        await captureCycle(db,client.data,question,'',m.message_handle,loadPhoto,receivedAt,noticeAttempted);
       if(captured){
         await finishWaitNotice();
         phase='delivery_unconfirmed';

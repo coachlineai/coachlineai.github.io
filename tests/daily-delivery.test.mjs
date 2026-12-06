@@ -5,23 +5,23 @@ import {test} from 'node:test';
 import vm from 'node:vm';
 import {spokenReply,voiceLinks} from '../supabase/functions/_shared/reply-speech.ts';
 
-const source = ['../_shared/personality.ts','cycle.ts','trainer.ts','index.ts'].map(name =>
+const source = ['../_shared/wait-notice.ts','../_shared/personality.ts','cycle.ts','trainer.ts','index.ts'].map(name =>
   readFileSync(new URL('../supabase/functions/coaching-worker/'+name,import.meta.url),'utf8')
     .replace(/^import .*;$/gm,'').replaceAll('export ','')).join('\n');
-async function check(slot,{logs=[],override=null,followup=false,date='2026-11-30',reminders=true,voiceSlot=false,brokenAudio=false,mediaPayloads=[],linkStatus=200,resume=null,steps=[],creatorJob=null,allowed=true,generated=null}={}) {
-  const sent=[], updates=[];
+async function check(slot,{logs=[],override=null,followup=false,date='2026-11-30',reminders=true,voiceSlot=false,brokenAudio=false,mediaPayloads=[],linkStatus=200,resume=null,steps=[],creatorJob=null,allowed=true,generated=null,slow=false}={}) {
+  const sent=[], updates=[];let timer;
   const client={client_key:'client',creator_id:'trainer',phone:'fixture',completed_at:'2026-11-01',
     voice_imessage:voiceSlot,coaching_processing_consent_at:'yes',photo_consent_at:'yes',photo_saved_at:'yes',routine_reminders:reminders,birth_date:'1990-01-01'};
   const db={from(table){
-    const q={select(){return q},eq(){return q},order(){return q},in(){return {data:logs}},
+    const q={select(){return q},is(){return q},maybeSingle(){return {data:{id:1}}},eq(){return q},order(){return q},in(){return {data:logs}},
       limit(){return {data:override?[{body:override}]:[]}},update(change){updates.push(change);return q},
       single(){return {data:table==='coach_client_intake'?client:{phone_line:'fixture'}}}};
     return q;
   },rpc(name,args){if(name==='client_elevenlabs_voice')return {data:'creator-voice'};if(name==='creator_delivery_allowed')return {data:allowed};if(name==='coaching_delivery_step')steps.push(args.idx);return {data:null}}};
-  const context=vm.createContext({spokenReply,voiceLinks,selectReplyVoice:async(_db,client,owner,service,key)=>{
+  const context=vm.createContext({setTimeout(fn){timer=fn;return 1},clearTimeout(){timer=null},spokenReply,voiceLinks,selectReplyVoice:async(_db,client,owner,service,key)=>{
     assert.deepEqual([client,owner,service,key],['client','trainer','imessage','job:1:0']);return 'creator-voice';
   },prepareVoiceNote:async(_db,client,owner,voice,words)=>{
-    assert.equal(voice,'creator-voice');assert.match(words,/Rows/);return brokenAudio?null:'https://example.invalid/AudioMessage.caf';
+    if(slow)timer?.();assert.equal(voice,'creator-voice');assert.match(words,/Rows/);return brokenAudio?null:'https://example.invalid/AudioMessage.caf';
   },Buffer,URL,Response,AbortSignal,console,createClient:()=>db,
     Deno:{env:{get:()=>undefined},serve(){}},fetch:async(url,opt)=>{mediaPayloads.push(JSON.parse(opt.body));sent.push(JSON.parse(opt.body).content);return Response.json({message_handle:'fixture'},{status:JSON.parse(opt.body).content==='https://example.org/progress'?linkStatus:200});}});
   vm.runInContext(stripTypeScriptTypes(source),context);
@@ -150,4 +150,14 @@ test('skip coaching distinguishes one reported date from separate skipped days a
   dates.push('2026-12-06','2026-12-06');await send();assert.match(instructions.at(-1),/single skip/);
   dates.push('2026-12-04');await send();assert.match(instructions.at(-1),/Repeated skips are confirmed/);
   turns.push({question:'Keep it clean'});assert.equal(await send(),input.message);
+});
+
+test('queued replies send a wait text before slow audio; fast audio and a retry after the notice stay quiet',async()=>{
+  const job={id:1,job_key:'daily:fixture',kind:'reply',client_id:'client',cursor_index:0,attempts:1,
+    input:{message:'Rows are up next.',replyReceivedAt:Date.now()}};
+  const fast=await check('',{creatorJob:job,voiceSlot:true});
+  assert.deepEqual(fast,[undefined,'https://example.org/progress']);
+  const delayed=await check('',{creatorJob:job,voiceSlot:true,slow:true});
+  assert.deepEqual(delayed,['Got your message. Give me a moment for the voice note.',...fast]);
+  assert.deepEqual(await check('',{creatorJob:{...job,wait_notice_claimed_at:'already sent'},voiceSlot:true,slow:true}),fast);
 });
