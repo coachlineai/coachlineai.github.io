@@ -1,3 +1,4 @@
+import {annualTrialSummary} from '../_shared/trial-summary.ts';
 import {createClient} from 'npm:@supabase/supabase-js@2.49.8';
 
 const site = 'https://coachlineai.github.io';
@@ -121,7 +122,7 @@ export async function liveBilling(req:Request,body:any,client?:{creator_id:strin
       async function checkout(interval: 'week' | 'year', cents: number) {
         const session = await stripe('checkout/sessions', {
           mode:'subscription',
-          ...(interval==='year'?{'subscription_data[trial_period_days]':'3','metadata[annual_trial_cents]':String(cents)}:{}),
+          ...(interval==='year'?{'subscription_data[trial_period_days]':'3','metadata[annual_trial_cents]':String(cents),'custom_text[submit][message]':annualTrialSummary(cents)}:{}),
           'line_items[0][price_data][recurring][interval]':interval,
           'subscription_data[metadata][creator_id]':creatorId,
           ...(platformSales ? {} : {'subscription_data[transfer_data][destination]':account,
@@ -136,7 +137,7 @@ export async function liveBilling(req:Request,body:any,client?:{creator_id:strin
           client_reference_id:clientRef,
           success_url: site + '/payment.html#session={CHECKOUT_SESSION_ID}',
           cancel_url: site + '/plans.html'
-        }, {'Idempotency-Key':'coachline-checkout-v3-'+(platformSales?'platform-':'')+clientRef+'-'+interval+'-'+cents+'-'+Math.floor(Date.now()/86400000)});
+        }, {'Idempotency-Key':(interval==='year'?'coachline-checkout-v4-':'coachline-checkout-v3-')+(platformSales?'platform-':'')+clientRef+'-'+interval+'-'+cents+'-'+Math.floor(Date.now()/86400000)});
         if(session.livemode!==true || !session.id?.startsWith('cs_live_'))throw Error('Unexpected checkout mode');
         const saved = await admin.from('coaching_orders').upsert({
           session_id:session.id, creator_id:creatorId, plan:interval,

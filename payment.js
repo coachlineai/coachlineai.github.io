@@ -20,7 +20,8 @@ function order(plan,cents,preview,trial=false){
   const launch=plan==='once' && cents===9999;
   const rows=[[offer.name,launch?'$120.00':money(cents)]];
   if(launch)rows.push(['Launch discount','−$20.01']);
-  rows.push([trial?'Due at signup':preview?'Demo total':'Amount paid',money(trial?0:cents)]);
+  if(trial)rows.push(['Deferred during your 3-day trial','−'+money(cents)]);
+  rows.push([trial?'Due today':preview?'Demo total':'Amount paid',money(trial?0:cents)]);
   if(trial)el('caption').textContent='3 days free, then '+money(cents)+' per year until canceled.';
   const list=el('totals');
   list.replaceChildren();

@@ -1,3 +1,4 @@
+import {annualTrialSummary} from '../_shared/trial-summary.ts';
 import {paidCallOffer} from '../_shared/call-payment.ts';
 import {callEmailTag} from '../_shared/call-contact.ts';
 import Stripe from 'npm:stripe@16.12.0';
@@ -20,7 +21,7 @@ async function sandbox(plan:Plan,attempt:string) {
   const offer=offers[plan];
   const session=await stripeClient(key).checkout.sessions.create({
     mode:'subscription',
-    ...(plan==='year'?{subscription_data:{trial_period_days:3}}:{}),
+    ...(plan==='year'?{subscription_data:{trial_period_days:3},custom_text:{submit:{message:annualTrialSummary(offer.amount)}}}:{}),
     line_items:[{quantity:1,price_data:{currency:'usd',unit_amount:offer.amount,
       product_data:{name:offer.name},recurring:{interval:plan}}}],
     metadata:{coachline_preview:'yes',plan},
