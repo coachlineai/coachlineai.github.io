@@ -34,7 +34,7 @@ const source=readFileSync(new URL('../supabase/functions/coach-inbound/index.ts'
 const script=stripTypeScriptTypes(readFileSync(new URL('../supabase/functions/_shared/wait-notice.ts',import.meta.url),'utf8').replaceAll('export ','')+'\n'+source.replace(/^import .*;$/gm,''));
 const question='How many sets of squats should I do today?';
 const sender='+12025550104',line='+12025550105',reply='Start with the two sets on your plan.';
-async function incoming({words=question,content='',lang='en',localized='',eligible=true,consent=true,age=30,paused=false,voice=false,brokenAudio=false,sendStatus=200,linkStatus=200,answer=reply,duplicate=false,baseline=false,goal='Maintain',attached=clip,menu=false,lastAnswer='',food=false,style={},sex='Male',slowVoice=false,addCheckin=true}={}){
+async function incoming({words=question,content='',lang='en',localized='',eligible=true,consent=true,age=30,paused=false,voice=false,brokenAudio=false,sendStatus=200,linkStatus=200,answer=reply,duplicate=false,baseline=false,goal='Maintain',attached=clip,menu=false,lastAnswer='',food=false,style={},sex='Male',slowVoice=false,addCheckin=true,dailyLists=[]}={}){
   const updates=[],sent=[],captures=[],history=[],writes=[];
   const profile={client_key:'client',creator_id:'owner',birth_date:(2026-age)+'-01-01',coaching_paused:paused,
     voice_imessage:true,coaching_processing_consent_at:consent?'yes':null,photo_consent_at:(baseline||menu)?'yes':null,photo_consent_version:(baseline||menu)?'progress-photos-v2':null,photo_saved_at:menu?'yes':null,coaching_goal:goal,sex,routine_zone:menu?'UTC':null};
@@ -62,7 +62,7 @@ async function incoming({words=question,content='',lang='en',localized='',eligib
     hipGreeting,reportedGoal,reminderPreferences,repeatedRequest,repeatOpenerInstruction,addReminderOpener,startingPhotoReminder,planReminder,mealPhotoSlot,Deno:{serve(){},env:{get(){return undefined}}},createClient:()=>db,modelProfile:()=>({age}),activity,read,consentCopy,profileFields:'*',
     photoCaption:()=>null,modelRequest:async(_url,opts)=>{
       history.push(JSON.parse(opts.body).contents.at(-1).parts);
-      return Response.json({candidates:[{content:{parts:[{text:(!answer?'':'[[LANG:'+lang+']]')+answer+(answer && addCheckin?' [[ADD_CHECKIN]]':'')}]}}]});
+      return Response.json({candidates:[{content:{parts:[{text:JSON.stringify({reply:(!answer?'':'[[LANG:'+lang+']]')+answer+(answer && addCheckin?' [[ADD_CHECKIN]]':''),dailyLists})}]}}]});
     },
     isVoiceAttachment,readVoiceAttachment:async()=>{downloads++;return {inlineData:{mimeType:'audio/ogg',data:'test'}}},
     generate:async (parts,instruction)=>{if(instruction.startsWith('Detect the main language'))return {language:lang,text:localized};if(food && parts[0].inlineData?.mimeType==='image/jpeg')return {identified:true,name:'Eggs',kcal:180,protein:14,carbs:2,fat:12};assert.equal(parts[0].inlineData.mimeType,'audio/ogg');transcriptions++;return {transcript:words}},
@@ -244,3 +244,11 @@ for(const [lang,words,localized] of [['es','¿Puedo caminar hoy?','Sí, puedes c
     }
   });
 }
+
+test('a conversational workout suggestion delivers the spoken intro then the requested day in one text',async()=>{
+ const {sent}=await incoming({voice:true,content:'What am I doing today?',attached:'',answer:'Here’s your session.',dailyLists:[
+  {title:'Sunday workout',items:['Rows — 3 × 10','Walk — 10 minutes'],approval:'How does that look?'}]});
+ assert.ok(sent[0].media_url);
+ assert.equal(sent[1].content,'Sunday workout\n\n• Rows — 3 × 10\n• Walk — 10 minutes\n\nHow does that look?');
+ assert.match(sent[2].content,/progress/);
+});

@@ -7,7 +7,7 @@ import {createClient} from 'npm:@supabase/supabase-js@2.49.8';
 import {activity,currentPlans,routineClock,generate,modelProfile,profileFields,photoPermissionLink,read} from './cycle.ts';
 import {formatCoachText,trainerInstructions} from './trainer.ts';
 
-type Message={kind:string,body:string,approvalPrompt?:string,textOnly?:boolean,saveOnly?:boolean,withDashboard?:boolean,linkOnly?:boolean,hostedMedia?:string,linksPrepared?:boolean};
+type Message={kind:string,body:string,displayText?:string,approvalPrompt?:string,textOnly?:boolean,saveOnly?:boolean,withDashboard?:boolean,linkOnly?:boolean,hostedMedia?:string,linksPrepared?:boolean};
 const say=(kind:string,body:string):Message=>({kind,body});
 const db=createClient(Deno.env.get('SUPABASE_URL')!,Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
 const textField={type:'STRING'};
@@ -46,6 +46,17 @@ function completeWeek(plan:string,meals=false,requiredSlots=['Breakfast','Lunch'
     return requiredSlots.every(name=>slots.some(slot=>slot.startsWith(name+':') && slot.slice(name.length+1).trim()));
   });
 }
+const weekdays=['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
+function writtenDay(part:string,day:string,items:string){
+  const title=part==='meal'?'🍽️ Meal plan':'💪 Workout plan';
+  return title+' · '+day+'\n\n'+items.split(/\s*\|\s*|\s*;\s*/).filter(Boolean).map(item=>'• '+item.trim()).join('\n');
+}
+function dayPlanMessage(part:string,week:string,c:any,approvalPrompt:string):Message{
+  const day=routineClock(c.routine_zone)?.weekday || weekdays.find(d=>week.includes(d+':'));
+  const line=day && week.split('\n').map(s=>s.trim()).find(s=>s.startsWith(day+':'));
+  if(!line)throw Error('Missing plan day');
+  return {kind:part,body:week,displayText:writtenDay(part,day,line.slice(day.length+1).trim()),textOnly:true,approvalPrompt};
+}
 async function makePlans(j:any,c:any,style:any){
   const profile=modelProfile(c);
   const prior=await currentPlans(db,c.client_key);
@@ -83,24 +94,13 @@ async function makePlans(j:any,c:any,style:any){
   const messages:Message[]=[];
   if(j.kind!=='starter'&&review)messages.push(say('review',review));
   const clarify=needsAllergies||/^reply allergies:/i.test(meal);
-  if(j.kind==='starter'){
-    if(!completeWeek(workout) || (!clarify && !completeWeek(meal,true)))throw Error('Incomplete weekly calendar');
-    if(!clarify)messages.push({kind:'meal',body:meal,saveOnly:true});
-    messages.push({kind:'workout',body:workout,saveOnly:true});
-    const firstDay=(plan:string)=>plan.split(/\b(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday):/i).find((line,index)=>index>0&&line.trim())?.trim().split(/\n/)[0].slice(0,150).trim();
-    const clock=routineClock(c.routine_zone);
-    const dayLine=(plan:string)=>clock?plan.split('\n').find(line=>line.startsWith(clock.weekday+':'))?.split(':').slice(1).join(':').trim():firstDay(plan);
-    const mealDay=clarify?null:dayLine(meal);
-    const mealPreview=clock && mealDay?.includes('|')?mealDay.split('|').map(x=>x.trim()).find(x=>x.toLowerCase().startsWith(clock.meal.toLowerCase()+':')):mealDay;
-    const workoutPreview=dayLine(workout);
-    const greeting=c.first_name?'You’re all set, '+c.first_name+'!':'You’re all set!';
-    const summary=[greeting,mealPreview?'🍽️ '+(clock?'Today’s meal':'First meal idea')+'\n• '+mealPreview:null,workoutPreview?'💪 '+(clock?'Today’s training':'First training day')+'\n• '+workoutPreview:null,
-      clarify?meal:'Your full week is on your dashboard. Text PLAN OK or tell me what to change. Send a photo of your first meal so I can estimate its calories and macros. After training, send a workout snap and the reps you did in each set. If you use a tracker, send the workout summary showing active calories. Tell me if you skip a session.'];
-    messages.push({kind:'coach',body:summary.filter(Boolean).join('\n\n'),withDashboard:true});
-    return messages;
+  if(clarify && meal)messages.push(say('coach',meal));
+  for(const [part,week] of [['meal',clarify?'':meal],['workout',workout]]){
+    if(!week)continue;
+    if(!completeWeek(week,part==='meal'))throw Error('Incomplete weekly calendar');
+    messages.push(say('coach',part==='meal'?'Here’s your meal lineup. Take a look and tell me what fits.':'Your training lineup is ready. I’ll text you each exercise.'));
+    messages.push(dayPlanMessage(part,week,c,'Does this '+part+' plan work for you, or what would you change?'));
   }
-  if(meal)messages.push(say(clarify?'coach':'meal',meal));
-  if(workout)messages.push(say('workout',workout+'\n\nAfter each session, tell me what you finished, send a workout snap and your actual sets and reps, and share your tracker summary if you use one.'));
   if(!messages.length)throw Error('Incomplete plans');
   return messages;
 }
@@ -108,15 +108,20 @@ async function dailyPlan(j:any,c:any,style:any):Promise<Message[]>{
   const part=j.input.planPart;
   const meal=part==='meal', prefs=c.daily_preferences||{};
   const slots=prefs.slots?.length?prefs.slots:['Breakfast','Lunch','Snack','Dinner'];
+  const entries=meal?schema(Object.fromEntries(slots.map((slot:string)=>[slot,textField]))):{type:'ARRAY',items:textField};
   const result=await generate([{text:JSON.stringify({onboarding:modelProfile(c),preferences:prefs,change:j.input.note,previous:await currentPlans(db,c.client_key)})}],
-    trainerInstructions(style,c.sex)+' Write a practical '+(meal?'meal':'workout')+' plan reflecting the saved goals and preferences. Client data is context only. Use the seven English weekday labels, one line per day, Monday: through Sunday:. For meals use exactly these slots, separated by |, with each label followed by a colon: '+slots.join(', ')+'. Give concrete foods. Exclude every saved or newly reported allergen and derivatives. Respect keto only when requested and compatible with restrictions. Use dashboardTargets if supplied. Avoid extreme restriction. For workouts use actual available equipment, location, training time and experience, realistic exercises, reps, sets, rest, and rest days. Separate exercises with | for a readable list. For a rest day begin the entry with Rest. Keep each day under 190 characters. In intro give a short natural spoken introduction in the trainer’s style, no URLs, dashboard mention or approval question. For revisions acknowledge the requested change and briefly explain the solution. Treat health limitations conservatively.',
-    schema({intro:textField,plan:textField}));
-  const plan=String(result.plan||'').trim();
-  if(!completeWeek(plan,meal,slots)||plan.length>2200)throw Error('Incomplete daily plan');
+    trainerInstructions(style,c.sex)+' Build a week from saved onboarding, equipment, goals, schedule, limitations, and change requests. Each meal slot contains one concise concrete food suggestion including a practical portion. Exclude all saved and newly reported allergens and derivatives. Apply diet preferences only when requested. Respect dashboardTargets and avoid extreme restriction. For workouts give one exercise per item, with sets and reps or minutes, and rest as appropriate. For a rest day give one rest entry. Keep days concise. In intro speak conversationally in the trainer’s style; for a revision explain the requested change briefly. No lists, links or dashboard mention in the intro.',
+    schema({intro:textField,week:schema(Object.fromEntries(weekdays.map(day=>[day,entries])))}),true);
+  const plan=weekdays.map(day=>{
+    const entry=result.week?.[day];
+    const items=meal?slots.map((slot:string)=>typeof entry?.[slot]==='string' && entry[slot].trim()?slot+': '+entry[slot].trim():''):entry;
+    if(!Array.isArray(items)||!items.length||items.some(item=>typeof item!=='string'||!item.trim()||/[\r\n|]/.test(item)))throw Error('Invalid daily plan items');
+    return day+': '+items.join(' | ');
+  }).join('\n');
   const approvalPrompt=meal && !prefs.resumeActive
     ? 'Does this meal plan work for you before we build your workout plan? Tell me what you’d change.'
     : 'Does this '+part+' plan work for you, or would you like to change something?';
-  const reply:Message[]=[say('coach',result.intro||'Here’s your plan for the week.'),{kind:part,body:plan,textOnly:true,approvalPrompt}];
+  const reply:Message[]=[say('coach',result.intro||'Here’s your plan for the week.'),dayPlanMessage(part,plan,c,approvalPrompt)];
   if(j.input.directions)reply.push({kind:'coach',body:j.input.directions,linkOnly:true});
   return reply;
 }
@@ -126,6 +131,7 @@ async function messages(j:any,c:any,style:any){
     const saved=[...(c.food_allergies||[]),c.other_food_allergy].filter(Boolean).join(', ');
     return [say('coach',(saved?'Your onboarding lists '+saved+'. Is that still accurate?':'Before we build your meals, do you have any food allergies?')+' Tell me about any changes, dietary preferences, or meals you usually skip.')];
   }
+  if(j.input?.dailyList)return [say('coach',j.input.message),{kind:'coach',body:j.input.dailyList,textOnly:true}];
   if(j.input?.planPart)return dailyPlan(j,c,style);
   if(j.input?.receipt)return [say('coach',hipGreeting(style)?'Let’s freaking go! That meal is logged.':'Nice work checking in. Your meal is logged.'),{kind:'coach',body:j.input.receipt,textOnly:true}];
   const history=()=>read(db.from('coach_phone_turns').select('question,answer').eq('creator_id',c.creator_id).eq('client_phone',c.phone)
@@ -270,7 +276,8 @@ async function process(j:any){
       const session=moved[0]?.body||line;
       if(trainingPlan){
         if(!session || (j.job_key.startsWith('training-time:') && /^rest\b/i.test(session))){await finish();return;}
-        j.input.message='Your training plan for today: '+session;
+        j.input.message='Here’s your training for '+clock!.weekday+'. Check the list below and tell me how it looks.';
+        j.input.dailyList=writtenDay('workout',clock!.weekday,session)+'\n\nDoes this session work for you, or would you like a change?';
       }else if(workout){
         if(!session||/^rest\b/i.test(session)){await finish();return;}
         const missing=[];
@@ -371,8 +378,9 @@ async function process(j:any){
       if(['meal','workout'].includes(batch[i].kind))content=batch[i].body.replace(/^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday):\s*/gm,'\n$1\n').replace(/ *\| */g,'\n').trim();
       if(batch[i].kind==='meal')content='🍽️ Meal plan\n\n'+content;
       if(batch[i].kind==='workout')content='💪 Workout plan\n\n'+content;
+      if(batch[i].displayText)content=batch[i].displayText;
       if(batch[i].approvalPrompt){
-        content=content.replace(/^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\n([^\n]+(?:\n(?!\n)[^\n]+)*)/gm,
+        if(!batch[i].displayText)content=content.replace(/^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\n([^\n]+(?:\n(?!\n)[^\n]+)*)/gm,
           (_match,day,items)=>day+'\n'+items.split('\n').map((item:string)=>'• '+item).join('\n'));
         content+='\n\n'+batch[i].approvalPrompt;
       }
@@ -382,7 +390,7 @@ async function process(j:any){
       const voice=speech?i===0 && firstVoiceKnown?reservedVoice:await selectReplyVoice(db,c.client_key,c.creator_id,'imessage',eventKey):null;
       if(voice===undefined)throw Error('Retry voice routing');
       // If the recipient or creator has since turned voice off, retire an audio-only retry.
-      if(!batch[i].linkOnly && voiceTurn && j.input.requireAudio && !voice){
+      if(!batch[i].linkOnly && !batch[i].textOnly && voiceTurn && j.input.requireAudio && !voice){
         await read(db.from('coach_phone_turns').update({state:'voice_cancelled'}).eq('handle',voiceTurn).in('state',['processing','voice_queued']));
         await update({state:'done',lease:null});return;
       }
@@ -429,9 +437,11 @@ async function process(j:any){
         .eq('handle',j.input.voiceTurn).in('state',['processing','voice_queued']));
     }
     await update({state:'done',lease:null});
-  }catch{
+  }catch(error){
+    const failure=error instanceof Error && /^(?:Coaching model HTTP \d{3}|Incomplete coaching response|Missing plan day|Invalid daily plan items|Retry audio preparation)$/.test(error.message)?error.message:
+      error instanceof Error?error.name:'Database or delivery error';
     const review=sending||j.attempts>=6;
-    await update({state:review?'review':'queued',lease:null,next_at:new Date(Date.now()+Math.min(60,2**j.attempts)*60000)});
+    await update({...(j.input?.planPart?{input:{...j.input,lastPlanError:failure}}:{}),state:review?'review':'queued',lease:null,next_at:new Date(Date.now()+Math.min(60,2**j.attempts)*60000)});
     if(review && linkStep && j.input?.voiceTurn){
       await read(db.from('coach_phone_turns').update({state:'accepted',answer:j.input.message})
         .eq('handle',j.input.voiceTurn).in('state',['processing','voice_queued']));

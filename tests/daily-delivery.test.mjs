@@ -21,7 +21,7 @@ async function check(slot,{logs=[],override=null,followup=false,date='2026-11-30
   const context=vm.createContext({setTimeout(fn){timer=fn;return 1},clearTimeout(){timer=null},spokenReply,voiceLinks,selectReplyVoice:async(_db,client,owner,service,key)=>{
     assert.deepEqual([client,owner,service,key],['client','trainer','imessage','job:1:0']);return 'creator-voice';
   },prepareVoiceNote:async(_db,client,owner,voice,words)=>{
-    if(slow)timer?.();assert.equal(voice,'creator-voice');assert.match(words,/Rows/);return brokenAudio?null:'https://example.invalid/AudioMessage.caf';
+    if(slow)timer?.();assert.equal(voice,'creator-voice');assert.ok(words.trim());return brokenAudio?null:'https://example.invalid/AudioMessage.caf';
   },Buffer,URL,Response,AbortSignal,console,createClient:()=>db,
     Deno:{env:{get:()=>undefined},serve(){}},fetch:async(url,opt)=>{mediaPayloads.push(JSON.parse(opt.body));sent.push(JSON.parse(opt.body).content);return Response.json({message_handle:'fixture'},{status:JSON.parse(opt.body).content==='https://example.org/progress'?linkStatus:200});}});
   vm.runInContext(stripTypeScriptTypes(source),context);
@@ -29,7 +29,7 @@ async function check(slot,{logs=[],override=null,followup=false,date='2026-11-30
     routineClock=()=>({day:'2026-11-30',weekday:'Monday',meal:'Dinner'});
     currentPlans=async()=>({meal:'Monday: Breakfast: eggs | Lunch: wrap | Snack: nuts | Dinner: beans',workout:'Monday: Rows, 3 sets'});`,context);
   if(generated)context.generate=async()=>generated;
-  await context.process(creatorJob||{id:1,job_key:'routine',kind:'reply',cursor_index:resume?1:0,messages:resume,attempts:0,client_id:'client',
+  await context.process(creatorJob||{id:1,job_key:'routine',kind:'reply',cursor_index:resume?2:0,messages:resume,attempts:0,client_id:'client',
     input:{routine:slot,day:date,followup,expires:new Date(Date.now()+60000).toISOString()}});
   assert.equal(updates.at(-1).state,!allowed?'skipped':brokenAudio || linkStatus===429?'queued':'done');
   if(linkStatus===429)return updates.find(update=>update.messages?.some(x=>x.linkOnly)).messages;
@@ -37,8 +37,8 @@ async function check(slot,{logs=[],override=null,followup=false,date='2026-11-30
 }
 
 test('daily training is sent in advance, and rest days suppress proof reminders',async()=>{
-  assert.match((await check('Training plan'))[0],/Rows, 3 sets/);
-  assert.match((await check('Training plan',{override:'Rest day requested by client'}))[0],/Rest day/);
+  assert.match((await check('Training plan'))[1],/Rows, 3 sets/);
+  assert.match((await check('Training plan',{override:'Rest day requested by client'}))[1],/Rest day/);
   assert.deepEqual(await check('Workout',{override:'Rest day requested by client',followup:true}),[]);
   assert.match((await check('Workout',{followup:true,logs:[{kind:'workout_done'}]}))[0],/active calories/);
   assert.match((await check('Workout',{followup:true,logs:[{kind:'burn'}]}))[0],/workout snap/);
@@ -55,7 +55,7 @@ test('dinner follow-up uses the client menu, and stops after logged nutrition or
 test('an eligible scheduled coaching note is delivered as native audio followed by its dashboard URL',async()=>{
   const mediaPayloads=[];
   const sent=await check('Training plan',{voiceSlot:true,mediaPayloads});
-  assert.deepEqual(sent,[undefined,'https://example.org/progress']);
+  assert.equal(sent.length,3);assert.equal(sent[0],undefined);assert.match(sent[1],/Workout plan · Monday[\s\S]*• Rows, 3 sets/);assert.equal(sent[2],'https://example.org/progress');
   assert.equal(mediaPayloads[1].media_url,undefined);
   assert.equal(mediaPayloads[0].media_url,'https://example.invalid/AudioMessage.caf');
 });
@@ -67,7 +67,7 @@ test('a scheduled voice reply is retried as audio when its recording is unavaila
 test('retrying a rejected scheduled link starts after the accepted native note',async()=>{
   const steps=[];
   const saved=await check('Training plan',{voiceSlot:true,linkStatus:429,steps});
-  assert.deepEqual(steps,[0]);
+  assert.deepEqual(steps,[0,1]);
   const mediaPayloads=[];
   assert.deepEqual(await check('Training plan',{voiceSlot:true,resume:saved,mediaPayloads}),['https://example.org/progress']);
   assert.equal(mediaPayloads[0].media_url,undefined);
@@ -124,14 +124,15 @@ for(const attachment of [null,'product.jpg','demo.mp4']){
 }
 
 for(const part of ['meal','workout']){
- test(part+' sends audio, a written week ending with approval, then standalone links',async()=>{
+ test(part+' sends audio, the local day ending with approval, then standalone links',async()=>{
    const body=part==='meal'?'Breakfast: oats | Lunch: beans | Snack: apple | Dinner: rice':'Rows 3×10 | Squats 3×8';
-   const plan=['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'].map(d=>d+': '+body).join('\n');
+   const days=['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
+   const week=Object.fromEntries(days.map(d=>[d,part==='meal'?Object.fromEntries(body.split(' | ').map(item=>item.split(': '))):body.split(' | ')]));
    const job={id:1,job_key:'daily:sample',kind:'reply',input:{planPart:part,directions:part==='workout'?'https://example.org/gym':''},cursor_index:0,attempts:0};
    const payloads=[];
-   await check('',{voiceSlot:true,creatorJob:job,generated:{plan,intro:'Rows are in the plan.'},mediaPayloads:payloads});
+   await check('',{voiceSlot:true,creatorJob:job,generated:{week,intro:'Rows are in the plan.'},mediaPayloads:payloads});
    assert.ok(payloads[0].media_url);assert.equal(payloads[0].content,undefined);
-   assert.match(payloads[1].content,/Monday\n• .+\n• /);assert.match(payloads[1].content,/Sunday\n• /);
+   assert.match(payloads[1].content,/Monday\n\n• .+\n• /);assert.doesNotMatch(payloads[1].content,/Tuesday|Sunday/);
    assert.match(payloads[1].content,part==='meal'?/before we build your workout plan\? Tell me what you’d change\.$/:/workout plan work for you.*\?$/);
    assert.deepEqual(payloads.slice(2).map(p=>p.content),[...(part==='workout'?['https://example.org/gym']:[]),'https://example.org/progress']);
  });

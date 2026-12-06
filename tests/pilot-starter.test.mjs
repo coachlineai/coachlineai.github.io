@@ -18,7 +18,7 @@ async function runStarter(saved,sex='Male',style={},incomplete=false){
       update(values){stored.push(values);return q},upsert(row){plans.push(row);return {data:null}},
       single(){return {data:table==='coach_client_intake'?client:table==='coach_preview_sessions'?{phone_line:null,published_style:style}:{id:1}}}
     };return q;
-  },rpc(name){return {data:({client_baseline_step:{trainer:"Sam’s trainer",prompt:"Send a starting photo"},valid_coaching_worker:true,claim_coaching_job:[job],pilot_contact_line:'test-line',coach_has_paid_access:true,pilot_client_ready:true,issue_client_progress_link:'test-only',coaching_delivery_step:null})[name]}}};
+  },rpc(name,args){if(name==='coaching_delivery_step')plans.push({kind:args.ty,body:args.msg});return {data:({client_baseline_step:{trainer:"Sam’s trainer",prompt:"Send a starting photo"},valid_coaching_worker:true,claim_coaching_job:[job],pilot_contact_line:'test-line',coach_has_paid_access:true,pilot_client_ready:true,issue_client_progress_link:'test-only',coaching_delivery_step:null})[name]}}};
   let handler;
   const ctx=vm.createContext({createClient:()=>db,Buffer,URL,Response,AbortSignal,console,
     Deno:{env:{get:()=>undefined},serve:fn=>handler=fn},
@@ -42,11 +42,12 @@ test('saved baseline releases the profile-based meal and workout walkthrough',as
   const {requests,plans,deliveries,stored}=await runStarter(true);
   assert.deepEqual(requests[0].profile.food_allergies,['Peanuts']);
   assert.equal(requests[0].profile.session_length,'30 minutes');assert.equal(requests[0].profile.phone,undefined);
-  assert.deepEqual(deliveries.map(d=>d.from_number),['test-line']);
-  assert.deepEqual(plans.map(p=>[p.kind,p.body]),[['meal',meals],['workout',workouts]]);
-  assert.match(deliveries[0].content,/all set, Sam/);assert.match(deliveries[0].content,/🍽️ First meal idea\n• Breakfast: oats/);
-  assert.match(deliveries[0].content,/Easy strength/);assert.match(deliveries[0].content,/PLAN OK/);assert.doesNotMatch(deliveries[0].content,/starting photo|BEFORE in the caption/i);
-  assert.equal(deliveries[0].content.split('progress/#access=test-only').length,2);assert.equal(stored.at(-1).state,'done');
+  assert.ok(deliveries.every(d=>d.from_number==='test-line'));
+  assert.deepEqual(plans.filter(p=>['meal','workout'].includes(p.kind)).map(p=>[p.kind,p.body]),[['meal',meals],['workout',workouts]]);
+  assert.match(deliveries[1].content,/Meal plan · Monday[\s\S]*• Breakfast: oats[\s\S]*• Dinner: lentils/);
+  assert.match(deliveries[3].content,/Workout plan · Monday[\s\S]*• Easy strength/);
+  assert.doesNotMatch(deliveries[1].content,/Tuesday/);assert.match(deliveries[4].content,/progress\/#access=test-only/);
+  assert.equal(stored.at(-1).state,'done');
 });
 
 test('the Hip introduction uses the onboarding answer and respects custom greetings', async () => {
