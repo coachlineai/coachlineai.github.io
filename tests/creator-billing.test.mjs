@@ -54,3 +54,10 @@ test('real clients must confirm live checkout, cannot simulate, and can request 
 test('retired lifetime checkout is blocked before contacting Stripe',async()=>{
  for(const self of [true,false]){const f=fixture({self}); assert.equal((await f.request('intake-checkout',{plan:'once',liveConsent:true})).status,400); assert.equal(f.calls.length,0);}
 });
+
+test('client-facing plans always request live billing, including a creator self-test number',async()=>{
+ const f=fixture({self:true});
+ assert.equal((await (await f.request('intake-prices',{liveCheckout:true})).json()).live,true);
+ assert.equal((await f.request('intake-checkout',{liveCheckout:true})).status,409);
+ assert.equal((await (await f.request('intake-checkout',{liveCheckout:true,liveConsent:true})).json()).live,true);
+});

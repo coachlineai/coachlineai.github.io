@@ -30,7 +30,7 @@ Deno.serve(async req=>{
     const quote=action==='intake-prices';
     if(!quote && !['year','week'].includes(body.plan))return json({error:'Choose annual or weekly coaching.'},400);
     if(!quote && (!ready||body.consent!==true))return json({error:ready?'Agree to personalized coaching to continue.':'Send the verification text from your coach’s page, then try again.'},409);
-    if(!await read(admin.rpc('launch_self_test',args))){
+    if(body.liveCheckout===true || !await read(admin.rpc('launch_self_test',args))){
       if(action==='intake-simulate')return json({error:'Choose a live coaching plan.'},409);
       if(!quote && body.liveConsent!==true)return json({error:'Reload your plans and confirm the live payment.'},409);
       if(!ready)return json({live:true,prices:{reference:configured?.annual_cents??38388,week:configured?.weekly_cents??799,year:Math.round((configured?.annual_cents??38388)/12)},available:false,verificationPending:true});

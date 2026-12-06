@@ -1,17 +1,17 @@
 const params=new URLSearchParams(location.hash.slice(1));
 const plans=document.querySelector('#plans'), pay=document.querySelector('#pay'), note=document.querySelector('#notice');
-const preview=params.has('preview'), legacy=params.has('week');
+const legacy=params.has('week');
 let ticket=params.get('intake'), offer=params.get('offer');
 if(ticket||offer){
   sessionStorage.setItem('coachline-checkout-resume',ticket||'');
   sessionStorage.setItem('coachline-offer-resume',offer||'');
-}else if(!location.hash){
+}else if(!location.hash || params.has('preview')){
   ticket=sessionStorage.getItem('coachline-checkout-resume');
   offer=sessionStorage.getItem('coachline-offer-resume');
 }
-let liveMode=false, simulating=preview, needsConsent=false;
+let needsConsent=false;
 const consent=document.querySelector("#agree");consent.onchange=()=>showTerms();
-let prices, available=false, selected=preview && params.get('plan')==='week'?'week':'year';
+let prices, available=false, selected=params.get('plan')==='week'?'week':'year';
 const currency=cents=>new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(cents/100);
 const titles={year:'Annual coaching',week:'Weekly coaching'};
 function checkoutUrl(value){
@@ -20,7 +20,7 @@ function checkoutUrl(value){
 async function billing(action,extra={}){
   const r=await fetch('https://kvpngwwaemdjwchslcov.supabase.co/functions/v1/creator-billing',{
     method:'POST',headers:{'Content-Type':'application/json',apikey:'sb_publishable_Ls2Da1rHiPIT8VR-9RbSGw_FkS_ofgL'},
-    body:JSON.stringify({action:(offer?'offer-':'intake-')+action,ticket,offer,...extra})
+    body:JSON.stringify({action:(offer?'offer-':'intake-')+action,ticket,offer,liveCheckout:true,...extra})
   });
   const data=await r.json();
   if(!r.ok)throw Object.assign(new Error(data.error||'Couldn’t load your coach’s plans.'),{changed:data.changed});
@@ -74,12 +74,10 @@ async function refreshVerification(){
 setInterval(refreshVerification,15000);
 document.addEventListener('visibilitychange',refreshVerification);
 async function load(){
-  if(preview){sessionStorage.removeItem('coachline-preview-line');prices={week:799,year:3199,reference:38388};available=true;pay.textContent='Preview checkout';note.textContent='Try checkout without making a payment.';}
-  else if(legacy){
+  if(legacy){
     throw Error('Text your coach for your current pilot checkout link.');
   }else if(ticket||offer){
     const result=await billing('prices');
-    liveMode=result.live===true;
     waitingForVerification=Boolean(result.verificationPending);
     document.querySelector('#retry').hidden=!waitingForVerification;
     if(result.reviewPhotos){location.replace('./onboarding/#review='+encodeURIComponent(ticket)+'&next=plans');return;}
@@ -92,43 +90,24 @@ async function load(){
       note.textContent='Your coaching plan is active. Return to your conversation to get started.';
       messages.hidden=!hasLine;return;
     }
-    if(result.simulation){
-      if(hasLine)sessionStorage.setItem('coachline-preview-line',result.coachPhone);
-      else sessionStorage.removeItem('coachline-preview-line');
-      simulating=true;available=true;prices=result.prices;pay.textContent='Preview checkout';
-      note.textContent='Try the payment-free preview, then return to Messages.';draw();return;
-    }
+    if(result.live!==true)throw Error('Live checkout is unavailable. Reopen your personal link from Messages.');
     prices=result.prices;available=result.available;
-    needsConsent=available&&(result.sandbox||liveMode);document.querySelector('#optin').hidden=!needsConsent;
-    pay.textContent=liveMode?'Continue to payment':'Continue to test checkout';
+    needsConsent=available;document.querySelector('#optin').hidden=!needsConsent;
+    pay.textContent='Continue to payment';
     if(result.verificationPending){note.textContent='Finish messaging verification from your coach’s page. Your checkout will unlock here automatically.';document.querySelector('#retry').hidden=false;draw();return;}
     document.querySelector('#messages').hidden=available;
-    note.textContent=available?(liveMode?'Secure payment through Stripe.':'Stripe test checkout · Use a test card.'):(ticket?'Your profile is saved. ':'')+'Your coach is still setting up payments.';
-  }else throw Error('Open the personal link from your coaching conversation to see your plans.');
+    note.textContent=available?'Secure payment through Stripe.':(ticket?'Your profile is saved. ':'')+'Your coach is still setting up payments.';
+  }else{
+    document.querySelector('main').innerHTML='<header><div><h1>Open your personal payment link</h1><p>Return to your coaching conversation in Messages and tap the link from your coach to continue.</p></div></header>';
+    return;
+  }
   draw();
 }
 pay.onclick=async()=>{
   if(!available||(needsConsent&&!consent.checked))return;
   pay.disabled=true;plans.disabled=true;note.textContent='Opening Stripe…';
   try{
-    if(simulating){
-      if(ticket && !preview){
-        const checkout=new URLSearchParams({preview:selected,intake:ticket,cents:String(prices[selected])});
-        location.assign('./payment.html#'+checkout);
-        return;
-      }
-      const response=await fetch('https://kvpngwwaemdjwchslcov.supabase.co/functions/v1/checkout-status',{
-        method:'POST',headers:{'Content-Type':'application/json',apikey:'sb_publishable_Ls2Da1rHiPIT8VR-9RbSGw_FkS_ofgL'},
-        body:JSON.stringify({action:'preview',plan:selected,attempt:crypto.randomUUID()})
-      });
-      if(!response.ok)throw Error('Couldn’t open the checkout preview. Please try again.');
-      const sandbox=await response.json();
-      if(sandbox.demo===true){location.assign('./payment.html#preview='+selected);return;}
-      const url=checkoutUrl(sandbox.url);
-      if(!url)throw Error('Couldn’t open the Stripe sandbox.');
-      location.assign(url);return;
-    }
-    const result=await billing('checkout',{plan:selected,expectedCents:prices[selected],consent:consent.checked,liveConsent:liveMode&&consent.checked});
+    const result=await billing('checkout',{plan:selected,expectedCents:prices[selected],consent:consent.checked,liveConsent:consent.checked});
     const url=checkoutUrl(result.url);if(!url)throw Error('Ask your coach for a new checkout link.');
     location.assign(url);
   }catch(err){
