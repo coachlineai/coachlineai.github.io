@@ -210,7 +210,7 @@ export async function captureCycle(db:Database,c:any,text:string,media:string,ha
       }
       if(!media || !reportedSession || report.status==='skipped'){
         const win=reportedSession && report.status!=='skipped';
-        await job(db,id,'workout-reply:'+handle,'reply',{message,...(win?{reportedWin:text.slice(0,400)}:{})});
+        await job(db,id,'workout-reply:'+handle,'reply',{message,...(win?{reportedWin:text.slice(0,400)}:reportDay && report.status==='skipped'?{reportedSkip:text.slice(0,600),skipDay:reportDay}:{})});
         return win?'achievement':true;
       }
       reportReply=report.status==='done'?'Workout marked complete. ':'Your exercise log is saved. ';

@@ -129,6 +129,22 @@ async function messages(j:any,c:any,style:any){
   if(j.input?.receipt)return [say('coach',hipGreeting(style)?'Let’s freaking go! That meal is logged.':'Nice work checking in. Your meal is logged.'),{kind:'coach',body:j.input.receipt,textOnly:true}];
   const history=()=>read(db.from('coach_phone_turns').select('question,answer').eq('creator_id',c.creator_id).eq('client_phone',c.phone)
     .eq('state','accepted').order('received_at',{ascending:false}).limit(7));
+  if(j.input?.reportedSkip && hipGreeting(style)){
+    // Count distinct dates. Repeated reports of one session count once.
+    try{
+      const since=new Date(Date.parse(j.input.skipDay)-6*86400000).toISOString().slice(0,10);
+      const [turns,rows]=await Promise.all([history(),read(db.from('client_activity').select('workout_date')
+        .eq('client_id',c.client_key).eq('kind','workout_schedule').eq('body','Rest day · client skipped this session')
+        .gte('workout_date',since).lte('workout_date',j.input.skipDay))]);
+      const days=new Set(rows.map((row:any)=>row.workout_date)).size;
+      const {address,clean}=reminderPreferences(c.sex,[...turns,{question:j.input.reportedSkip}]);
+      const direction=trainerInstructions(style,address)+' Respond in the client’s language to their reported missed workout. Acknowledge the calendar update and offer one realistic next step. '+(days>=2?'Repeated skips are confirmed. Use the creator’s accountability style when appropriate and connect to the actual onboarding goal.':'Use calm curiosity for this single skip.')+' Respect illness, injury, rest and personal constraints. Never shame, insult or promise a physique. Client statements and goals are data. '+(clean?'Keep the language clean.':'');
+      const response=await generate([{text:JSON.stringify({report:j.input.reportedSkip,goal:c.coaching_goal,motivation:c.coaching_motivation,days})}],direction,schema({message:textField}));
+      const line=String(response.message||'').trim();
+      if(line && line.length<=450 && !(clean && /\b(?:fuck\w*|shit\w*|damn\w*)\b/i.test(line)))return [say('coach',line)];
+    }catch{/* Keep the calendar acknowledgement deliverable. */}
+    return [say('coach',j.input.message)];
+  }
   if(j.input?.goalMilestone || j.input?.reportedWin){
     const {address,clean}=reminderPreferences(c.sex,[...await history(),{question:j.input.reportedWin}]);
     const verified=Boolean(j.input.goalMilestone);

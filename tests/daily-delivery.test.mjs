@@ -136,3 +136,18 @@ for(const part of ['meal','workout']){
    assert.deepEqual(payloads.slice(2).map(p=>p.content),[...(part==='workout'?['https://example.org/gym']:[]),'https://example.org/progress']);
  });
 }
+
+test('skip coaching distinguishes one reported date from separate skipped days and honors clean language',async()=>{
+  const dates=[],turns=[],instructions=[];
+  const db={from(table){
+    const q={select(){return q},eq(){return q},gte(){return q},lte(){return {data:dates.map(workout_date=>({workout_date}))}},order(){return q},limit(){return {data:turns}}};return q;
+  }};
+  const ctx=vm.createContext({createClient:()=>db,Deno:{env:{get(){}},serve(){}}});
+  vm.runInContext(stripTypeScriptTypes(source),ctx);
+  ctx.generate=async(parts,direction)=>{instructions.push(direction);assert.equal(JSON.parse(parts[0].text).goal,'Build strength');return {message:'Let’s fucking work!'}};
+  const input={reportedSkip:'Missed my workout',skipDay:'2026-12-06',message:'Session marked skipped.'};
+  const send=async()=>(await ctx.messages({input},{client_key:'fixture',coaching_goal:'Build strength'},{tone:['Hip']}))[0].body;
+  dates.push('2026-12-06','2026-12-06');await send();assert.match(instructions.at(-1),/single skip/);
+  dates.push('2026-12-04');await send();assert.match(instructions.at(-1),/Repeated skips are confirmed/);
+  turns.push({question:'Keep it clean'});assert.equal(await send(),input.message);
+});
