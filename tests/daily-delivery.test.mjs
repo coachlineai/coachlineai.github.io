@@ -8,7 +8,7 @@ import {spokenReply,voiceLinks} from '../supabase/functions/_shared/reply-speech
 const source = ['../_shared/personality.ts','cycle.ts','trainer.ts','index.ts'].map(name =>
   readFileSync(new URL('../supabase/functions/coaching-worker/'+name,import.meta.url),'utf8')
     .replace(/^import .*;$/gm,'').replaceAll('export ','')).join('\n');
-async function check(slot,{logs=[],override=null,followup=false,date='2026-11-30',reminders=true,voiceSlot=false,brokenAudio=false,mediaPayloads=[],linkStatus=200,resume=null,steps=[],creatorJob=null,allowed=true}={}) {
+async function check(slot,{logs=[],override=null,followup=false,date='2026-11-30',reminders=true,voiceSlot=false,brokenAudio=false,mediaPayloads=[],linkStatus=200,resume=null,steps=[],creatorJob=null,allowed=true,generated=null}={}) {
   const sent=[], updates=[];
   const client={client_key:'client',creator_id:'trainer',phone:'fixture',completed_at:'2026-11-01',
     voice_imessage:voiceSlot,coaching_processing_consent_at:'yes',photo_consent_at:'yes',photo_saved_at:'yes',routine_reminders:reminders,birth_date:'1990-01-01'};
@@ -28,6 +28,7 @@ async function check(slot,{logs=[],override=null,followup=false,date='2026-11-30
   vm.runInContext(`canSend=async()=>true; progressLink=async()=>'https://example.org/progress';
     routineClock=()=>({day:'2026-11-30',weekday:'Monday',meal:'Dinner'});
     currentPlans=async()=>({meal:'Monday: Breakfast: eggs | Lunch: wrap | Snack: nuts | Dinner: beans',workout:'Monday: Rows, 3 sets'});`,context);
+  if(generated)context.generate=async()=>generated;
   await context.process(creatorJob||{id:1,job_key:'routine',kind:'reply',cursor_index:resume?1:0,messages:resume,attempts:0,client_id:'client',
     input:{routine:slot,day:date,followup,expires:new Date(Date.now()+60000).toISOString()}});
   assert.equal(updates.at(-1).state,!allowed?'skipped':brokenAudio || linkStatus===429?'queued':'done');
@@ -120,4 +121,18 @@ for(const attachment of [null,'product.jpg','demo.mp4']){
     }
     assert.deepEqual(await check('',{creatorJob:job,allowed:false}),[]);
   });
+}
+
+for(const part of ['meal','workout']){
+ test(part+' sends audio, a written week ending with approval, then standalone links',async()=>{
+   const body=part==='meal'?'Breakfast: oats | Lunch: beans | Snack: apple | Dinner: rice':'Rows 3×10 | Squats 3×8';
+   const plan=['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'].map(d=>d+': '+body).join('\n');
+   const job={id:1,job_key:'daily:sample',kind:'reply',input:{planPart:part,directions:part==='workout'?'https://example.org/gym':''},cursor_index:0,attempts:0};
+   const payloads=[];
+   await check('',{voiceSlot:true,creatorJob:job,generated:{plan,intro:'Rows are in the plan.'},mediaPayloads:payloads});
+   assert.ok(payloads[0].media_url);assert.equal(payloads[0].content,undefined);
+   assert.match(payloads[1].content,/Monday\n• .+\n• /);assert.match(payloads[1].content,/Sunday\n• /);
+   assert.match(payloads[1].content,part==='meal'?/before we build your workout plan\? Tell me what you’d change\.$/:/workout plan work for you.*\?$/);
+   assert.deepEqual(payloads.slice(2).map(p=>p.content),[...(part==='workout'?['https://example.org/gym']:[]),'https://example.org/progress']);
+ });
 }
