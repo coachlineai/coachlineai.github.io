@@ -287,6 +287,14 @@ async function process(j:any){
     if(!j.messages)await update({messages:batch});
     for(let i=j.cursor_index;i<batch.length;i++){
       linkStep=Boolean(batch[i].linkOnly);
+      // Previously queued follow-ups can contain several URLs in one message.
+      if(linkStep && batch[i].body.includes('\n')){
+        const urls=batch[i].body.split('\n').filter(Boolean);
+        if(urls.length>1){
+          batch.splice(i,1,...urls.map(body=>({kind:'coach',body,linkOnly:true})));
+          await update({messages:batch});
+        }
+      }
       if(!await canSend(c,dedicated)){await update({state:'queued',lease:null,next_at:new Date(Date.now()+3600000)});return;}
       if(batch[i].saveOnly){
         await activity(db,c.client_key,'job:'+j.id+':'+i,batch[i].kind,batch[i].body);
@@ -321,7 +329,7 @@ async function process(j:any){
         const dashboard=wantsDashboard && !speech.links.includes('coachlineai.github.io/progress/') ? await progressLink(db,c.client_key,'today') : '';
         const links=voiceLinks(speech.links,voiceTurn?j.input.demo:'',voiceTurn?j.input.photo:'',dashboard);
         if(links){
-          batch.splice(i+1,0,{kind:'coach',body:links,linkOnly:true});
+          batch.splice(i+1,0,...links.split('\n').map(body=>({kind:'coach',body,linkOnly:true})));
           batch[i].linksPrepared=true;
           await update({messages:batch});
         }

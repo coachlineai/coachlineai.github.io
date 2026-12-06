@@ -526,15 +526,16 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
             try{dashboard=await progressLink(db,profile.client_key,'today');}
             catch{console.warn('Dashboard link unavailable after voice delivery');}
           }
-          const followup=voiceLinks(links,demo,photo,dashboard);
-          if(followup){
-            try{await sendCoachMessages(sender,pilot.phone_line,followup,'');}
+          const urls=voiceLinks(links,demo,photo,dashboard).split('\n').filter(Boolean);
+          for(const [index,url] of urls.entries()){
+            try{await sendCoachMessages(sender,pilot.phone_line,url,'');}
             catch(err){
               // Only the link can be retried. An ambiguous provider acknowledgement needs review.
               const state=err instanceof Error && err.message==='send declined'?'queued':'review';
               await read(db.from('coaching_jobs').upsert({client_id:profile.client_key,job_key:'links:'+m.message_handle,
-                kind:'reply',state,input:{linkOnly:true},messages:[{kind:'coach',body:followup,linkOnly:true}]},
+                kind:'reply',state,input:{linkOnly:true},messages:urls.slice(index).map(body=>({kind:'coach',body,linkOnly:true}))},
                 {onConflict:'client_id,job_key',ignoreDuplicates:true}));
+              break;
             }
           }
           return true;

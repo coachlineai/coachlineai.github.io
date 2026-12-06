@@ -155,16 +155,17 @@ test('native voice precedes separate links and a declined link queues only the l
   for(const linkStatus of [200,429,503]){
     const r=await incoming({voice:true,answer:reply+' '+url,linkStatus});
     assert.equal(r.speech,reply);
-    assert.equal(r.sent.length,2);
+    assert.equal(r.sent.length,linkStatus===200?3:2);
     assert.equal(r.sent[0].content,undefined);
     assert.match(r.sent[0].media_url,/\.caf$/);
-    assert.ok(r.sent[1].content.includes(url));
-    assert.match(r.sent[1].content,/coachlineai\.github\.io\/progress\/#access=test/);
+    assert.equal(r.sent[1].content,url);
+    if(linkStatus===200)assert.match(r.sent[2].content,/coachlineai\.github\.io\/progress\/#access=test/);
     assert.equal(r.sent[1].media_url,undefined);
     const jobs=r.writes.filter(([table])=>table==='coaching_jobs');
     assert.equal(jobs.length,linkStatus===200?0:1);
     if(jobs.length){
       assert.equal(jobs[0][1].input.linkOnly,true);
+      assert.deepEqual(Array.from(jobs[0][1].messages,m=>m.body),[url,'https://coachlineai.github.io/progress/#access=test&view=today']);
       assert.equal(jobs[0][1].state,linkStatus===429?'queued':'review');
     }
     assert.equal(r.updates.at(-1).state,'accepted');
