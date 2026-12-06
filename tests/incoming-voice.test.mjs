@@ -180,6 +180,8 @@ test('a baseline question is answered first and the remaining views match the on
       assert.ok(answer.startsWith(reply));
       assert.match(answer,/back and side starting photos/);
       assert.ok(answer.includes(purpose));
+      assert.equal(r.sent.filter(m=>m.content==='Reply SKIP to continue without starting photos.').length,1);
+      assert.doesNotMatch(answer,/Reply SKIP/);
       assert.doesNotMatch(answer,/front|breakfast/);
     }
   }
@@ -188,6 +190,7 @@ test('a follow-up about the missing photo gets just the answer, while a meal pla
   for(const voice of [true,false]){
     const photo=await incoming({baseline:true,voice,attached:'',content:'Does the side one have to be today?',lastAnswer:'Please send your side photo.',answer:'Tomorrow works.',addCheckin:false});
     assert.equal(photo.updates.at(-1).answer,'Tomorrow works.');
+    assert.ok(!photo.sent.some(m=>m.content?.includes('Reply SKIP')));
     const plan=await incoming({baseline:true,voice,attached:'',content:'Can you give me a meal plan?',answer:'Here is a meal idea.'});
     assert.match(plan.updates.at(-1).answer,/^Here is a meal idea\..*back/is);
     assert.doesNotMatch(plan.updates.at(-1).answer,/\[\[/);

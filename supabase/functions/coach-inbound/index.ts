@@ -40,6 +40,7 @@ async function indicate(path: string, number: string, from_number: string, optio
   }
 }
 
+const skipPhotoText='Reply SKIP to continue without starting photos.';
 const foodEmoji = new Set(Array.from('🍎🍏🍐🍊🍋🍌🍉🍇🍓🫐🍈🍒🍑🥭🍍🥥🥝🍅🍆🥑🥦🥬🥒🌶🫑🌽🥕🫒🥔🍠🥐🥯🍞🥖🥨🧀🥚🍳🥞🧇🥓🥩🍗🍖🌭🍔🍟🍕🥪🥙🌮🌯🫔🥗🥘🫕🍝🍜🍲🍛🍣🍱🥟🍤🍙🍚🍘🍥🍢🦐🦞🦀🦑🐟🍦🍧🍨🍩🍪🎂🍰🧁🥧🍫🍬🍭🍮🍯🥜🫘🍿🥛🍼☕🍵🧋🧃🥤🧉🍺🍻🍷🥂🍸🍹🍶🥃🫖💧'));
 
 async function reactToPhoto(line: string, handle: string, part: unknown, emoji: string) {
@@ -388,10 +389,14 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
       await read(db.from('coach_setup_replies').update({delivered:true}).eq('creator_id',pilot.creator_id).eq('handle',m.message_handle));
       return done();
     }
+    if(intake.stage==='payment' && !media && /^skip[.! ]*$/i.test(caption) && !row.data.photo_saved_at){
+      await read(db.from('coach_client_intake').update({photo_skipped_at:new Date().toISOString(),daily_step:'allergies'}).eq('client_key',row.data.client_key).eq('daily_step','photo'));
+      row.data.photo_skipped_at=true;
+    }
     const view=photoCaption(caption);
     const finishedForm=!media && completionText(caption);
     if(!setupVoice && intake.stage==='payment' && row.data.photo_consent_version==='progress-photos-v2' &&
-       row.data.photo_consent_at && !row.data.photo_saved_at && (finishedForm || view || media && !caption)){
+       row.data.photo_consent_at && !row.data.photo_saved_at && !row.data.photo_skipped_at && (finishedForm || view || media && !caption)){
       const client=row.data.client_key;
       const state=await read(db.rpc('coach_photo_set',{client}));
       let text;
@@ -410,11 +415,12 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
         text='Attach one photo at a time with FRONT, BACK or SIDE in the caption. '+photoGuide;
       }
       await sendCoachMessages(sender,pilot.phone_line,text,'');
+      if(!text.startsWith('Your three starting photos are saved.'))await sendCoachMessages(sender,pilot.phone_line,skipPhotoText,'');
       if(!state || finishedForm)await activity(db,client,'onboarding-photo-guide','coach',text);
       await read(db.from('coach_setup_replies').update({delivered:true}).eq('creator_id',pilot.creator_id).eq('handle',m.message_handle));
       return done();
     }
-    if(!setupVoice && intake.stage==='payment' && row.data.photo_consent_at){
+    if(!setupVoice && intake.stage==='payment' && row.data.photo_consent_at && !row.data.photo_skipped_at){
       try{
         const handled=await pilotTurn(db,pilot.creator_id,sender,pilot.published_style,m.message_handle,caption,media,
           (text,photo)=>sendCoachMessages(sender,pilot.phone_line,text,'',photo));
@@ -500,13 +506,27 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
     if(voice && !finishVoiceNotice)finishVoiceNotice=slowReplyNotice(sendVoiceNotice,remainingWait());
   }
   const chooseVoice=()=>selectReplyVoice(db,profile.client_key,pilot.creator_id,m.service,'chat:'+m.message_handle);
-  async function sendCoachingReply(answer:string,voice:string|null|undefined,demo='',photo=''){
+  async function sendCoachingReply(answer:string,voice:string|null|undefined,demo='',photo='',offerSkip=false){
+    async function sendFollowups(parts:string[]){
+      for(const [index,url] of parts.entries()){
+        try{await sendCoachMessages(sender,pilot.phone_line,url,'');}
+        catch(err){
+          // Only the remaining text can be retried. An ambiguous provider acknowledgement needs review.
+          const state=err instanceof Error && err.message==='send declined'?'queued':'review';
+          await read(db.from('coaching_jobs').upsert({client_id:profile.client_key,job_key:'links:'+m.message_handle,
+            kind:'reply',state,input:{linkOnly:true},messages:parts.slice(index).map(body=>({kind:'coach',body,linkOnly:true}))},
+            {onConflict:'client_id,job_key',ignoreDuplicates:true}));
+          break;
+        }
+      }
+    }
     startVoiceNotice(voice);
     try{
       answer=await matchLanguage(answer);
       deliveredAnswer=answer;
       if(voice===null){
         await sendCoachMessages(sender,pilot.phone_line,answer.includes('https://coachlineai.github.io/progress/')?answer:await withDashboard(answer),demo,photo);
+        if(offerSkip)await sendFollowups([skipPhotoText]);
         return true;
       }
       const {script,links}=spokenReply(answer,Infinity);
@@ -528,23 +548,14 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
             catch{console.warn('Dashboard link unavailable after voice delivery');}
           }
           const urls=voiceLinks(links,demo,photo,dashboard).split('\n').filter(Boolean);
-          for(const [index,url] of urls.entries()){
-            try{await sendCoachMessages(sender,pilot.phone_line,url,'');}
-            catch(err){
-              // Only the link can be retried. An ambiguous provider acknowledgement needs review.
-              const state=err instanceof Error && err.message==='send declined'?'queued':'review';
-              await read(db.from('coaching_jobs').upsert({client_id:profile.client_key,job_key:'links:'+m.message_handle,
-                kind:'reply',state,input:{linkOnly:true},messages:urls.slice(index).map(body=>({kind:'coach',body,linkOnly:true}))},
-                {onConflict:'client_id,job_key',ignoreDuplicates:true}));
-              break;
-            }
-          }
+          await sendFollowups([...(offerSkip?[skipPhotoText]:[]),...urls]);
           return true;
         }
       }
       await finishVoiceNotice?.();
       // Queue the same answer and retain its original mixed-mode reservation on retries.
       await read(db.from('coaching_jobs').upsert({client_id:profile.client_key,job_key:'voice:'+m.message_handle,kind:'reply',
+        ...(offerSkip?{messages:[{kind:'coach',body:answer,withDashboard:true},{kind:'coach',body:skipPhotoText,linkOnly:true}]}:{}),
         input:{voiceTurn:m.message_handle,requireAudio:!!voice,replyLanguage,message:answer,demo,photo}},
         {onConflict:'client_id,job_key',ignoreDuplicates:true}));
       await read(db.from('coach_phone_turns').update({state:'voice_queued',answer}).eq('handle',m.message_handle).eq('state','processing'));
@@ -642,7 +653,7 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
     }catch{reply='I couldn’t finish saving that photo. Please resend it with its view in the caption.';}
     try{
       if(profile.coaching_processing_consent_at){
-        if(!await sendCoachingReply(reply,await chooseVoice()))return done();
+        if(!await sendCoachingReply(reply,await chooseVoice(),'','',Boolean(baseline && !skipGuide && !reply.startsWith('All three starting photos are saved.'))))return done();
       }else await sendCoachMessages(sender,pilot.phone_line,reply,'');
       await read(db.from('coach_phone_turns').update({state:'accepted',answer:reply}).eq('handle',m.message_handle));
     }catch{await db.from('coach_phone_turns').update({state:'delivery_unconfirmed'}).eq('handle',m.message_handle);}
@@ -809,6 +820,7 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
     const contents=previous.reverse().flatMap(t=>[{role:'user',parts:[{text:t.question}]},{role:'model',parts:[{text:t.answer}]}]);
     let answer: string;
     let followup='';
+    let offerPhotoSkip=false;
     let demo = '';
     let photo = '';
     let photoStage = 'attachment';
@@ -870,7 +882,7 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
       photo = visual.photo;
       answer = formatCoachText(visual.text);
       if(!answer) throw Error('empty model reply');
-      if(followup && !omitCheckin)answer+='\n\n'+followup;
+      if(followup && !omitCheckin){answer+='\n\n'+followup;offerPhotoSkip=Boolean(baseline?.introduced && photoAllowed && !profile.photo_skipped_at);}
     } catch (error) {
       if (!media) throw error;
       demo = '';
@@ -889,7 +901,7 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
     }
     await finishWaitNotice();
     phase='delivery_unconfirmed';
-    if(!await sendCoachingReply(answer,replyVoice,demo,photo))return done();
+    if(!await sendCoachingReply(answer,replyVoice,demo,photo,offerPhotoSkip))return done();
     const saved = await turns().update({state:'accepted',answer:deliveredAnswer}).eq('handle',m.message_handle).select('handle').single();
     if (saved.error) console.error('Could not save delivered coaching turn', saved.error.code);
 
