@@ -20,6 +20,12 @@ export async function prepareVoiceNote(db:any,client:string,owner:string,voice:s
     if (error) throw Error('eligibility lookup failed');
     return typeof data === 'string' ? data : null;
   };
+  return renderVoiceNote(voice,text,generate,currentVoice,language);
+}
+
+// Setup uses a generic script and the creator's enabled voice before client intake.
+export async function renderVoiceNote(voice:string,text:string,generate:GenerateSpeech,currentVoice:()=>Promise<string|null>,language?:string){
+  if(!text || !voice || !voiceKey())return null;
   let stage='eligibility',status=0;
   try{
     if(await currentVoice()!==voice)return null;

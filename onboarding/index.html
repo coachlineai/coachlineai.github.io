@@ -566,20 +566,7 @@ function showSummary(){
  const macros=macroTargets({age:clientAge(),weightKg,workouts:answers[2],goal:answers[11]},visibleEnergy);
  renderSummary(fields,{rows,energy:visibleEnergy,macros,targetDate:changing?date.toLocaleDateString(undefined,{month:'long',day:'numeric',year:'numeric'}):null,goal:answers[11],direction:answers[11]==='Lose weight'?'lose':'gain',change:changing?(Math.abs(desiredKg-weightKg)/(units.weight==='lbs'?LB_KG:1)).toFixed(1):'',units:units.weight,teen,name:answers[0].trim()});
  $('nav').hidden=true;$('#status').textContent=ticket?'Your profile is saved for your coach.':'Preview · Your answers are only shown here.';
- if(ticket){
-   const reply=document.createElement('a');
-   reply.textContent='Send DONE in Messages';
-   const hint=document.createElement('p');
-   hint.textContent='Return to the same Messages conversation and send DONE for your starting photo guide.';
-   fields.append(hint);
-   fetch(endpoint+'onboarding_reply_line',{method:'POST',headers,body:JSON.stringify({ticket})})
-     .then(r=>r.ok?r.json():null).then(line=>{
-       if(/^\+[1-9]\d{7,14}$/.test(line) && hint.isConnected){
-         reply.href='sms:'+line+'?body=DONE';hint.append(document.createElement('br'),reply);
-       }
-     }).catch(()=>{});
- }
- $('form .next').textContent='Explore coaching plans';$('form .next').disabled=false;
+ $('form .next').textContent=ticket?'Continue to plans and payment':'Explore coaching plans';$('form .next').disabled=false;
  $('h1').focus();window.scrollTo(0,0);
 }
 if(reviewOnly){

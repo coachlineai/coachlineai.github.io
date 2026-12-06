@@ -3,7 +3,7 @@ import {sendblueMediaUrl,mediaBytes} from './inbound-media.ts';
 import {isVoiceAttachment,readVoiceAttachment} from './incoming-voice.ts';
 import {hipGreeting,reportedGoal,reminderPreferences,repeatedRequest,repeatOpenerInstruction,addReminderOpener} from '../_shared/personality.ts';
 import {spokenReply,voiceLinks} from '../_shared/reply-speech.ts';
-import {prepareVoiceNote,selectReplyVoice} from './voice-note.ts';
+import {prepareVoiceNote,renderVoiceNote,selectReplyVoice} from './voice-note.ts';
 import {checkPhoto,photoCaption,photoGuide} from './photo-check.ts';
 import {offlinePhotoReply, exerciseDemos, visualInstructions, mealVisualReply} from './visuals.ts';
 import {pilotTurn} from './pilot-chat.ts';
@@ -233,6 +233,41 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
   let caption = typeof m.content === 'string' ? m.content.trim() : '';
   let media = typeof m.media_url === 'string' ? m.media_url.trim() : '';
   if ((!caption && !media) || caption.length>1000 || typeof m.message_handle !== 'string' || !m.message_handle || m.message_handle.length>200) return done();
+  async function sendWelcome(owner:string,style:unknown,link:string,direct:boolean){
+    async function sendPart(part:string,deliver:()=>Promise<void>){
+      const args={owner_id:owner,inbound_handle:m.message_handle,message_part:part};
+      const claim=await read(db.rpc('claim_welcome_part',args));
+      if(claim==='delivered')return;
+      if(claim!=='send')throw Error('Welcome in progress');
+      try{await deliver();}
+      catch(error){
+        await read(db.rpc('finish_welcome_part',{...args,accepted:false}));
+        throw error;
+      }
+      await read(db.rpc('finish_welcome_part',{...args,accepted:true}));
+    }
+    await sendPart('welcome',async()=>{
+      const hip=Boolean(hipGreeting(style));
+      let opener=hip?'Let’s freaking gooo!':'Welcome!';
+      try{
+        const result=await generate([{text:hip?'Hip, upbeat gym partner':'Warm, friendly fitness coach'}],
+          'Write only a short welcoming exclamation in the specified tone. Maximum six words. No names, age, questions, directions, links or coaching advice.',
+          {type:'OBJECT',properties:{opener:{type:'STRING'}},required:['opener']},4000);
+        if(typeof result.opener==='string' && /^[\p{L} ’'!,.-]{2,45}$/u.test(result.opener) && result.opener.trim().split(/\s+/).length<=6)opener=result.opener.trim();
+      }catch{/* Use the matching local greeting if generation times out. */}
+      const script=opener+' I’m your AI coach. '+(direct?'If you’re 18 or older, tap the link I’m sending to confirm and start onboarding.':'Tap the link I’m sending and let’s get your onboarding started!');
+      async function currentVoice():Promise<string|null>{
+        const row=await db.from('creator_elevenlabs_voices').select('voice_id').eq('creator_id',owner).eq('enabled',true).maybeSingle();
+        if(row.error)throw Error('Voice lookup unavailable');
+        return row.data?.voice_id || null;
+      }
+      const voice=supportsIndicators(m.service)?await currentVoice():null;
+      const mediaUrl=voice?await renderVoiceNote(voice,script,generate,currentVoice):null;
+      if(voice && !mediaUrl)throw Error('Welcome audio unavailable');
+      await sendCoachMessages(sender,m.to_number,mediaUrl?'':script,'',mediaUrl||'');
+    });
+    await sendPart('link',async()=>{await sendCoachMessages(sender,m.to_number,link,'');});
+  }
   const routing=await db.rpc('client_message_owner',{sender,destination:m.to_number,greeting:m.opted_out?'STOP':caption});
   if(routing.error)return new Response(null,{status:503});
   if(routing.data==='00000000-0000-0000-0000-000000000000' || (!gateway.creator_id && !routing.data)){
@@ -248,7 +283,7 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
     if(invite.data?.paused)return done();
     if(invite.data?.token){
       const join='https://coachlineai.github.io/join.html?coach='+encodeURIComponent(invite.data.slug)+'#direct='+invite.data.token;
-      await sendCoachMessages(sender,gateway.phone_line,'Welcome to Coachline! Tap your personal link to start coaching: '+join,'');
+      try{await sendWelcome(gateway.creator_id,gateway.published_style,join,true);}catch{return new Response(null,{status:503});}
       return done();
     }
   }
@@ -370,10 +405,12 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
     const review=!setup && !row.data.photo_consent_at;
     const link = 'https://coachlineai.github.io/' + (setup?'onboarding/#':review?'onboarding/#review=':'plans.html#intake=') + intake.invite+(review?'&next=plans':'');
     const intent=!media && completionText(caption)?'completion':greeting?'greeting':/\b(price|pricing|cost|pay|plans?)\b/i.test(caption)?'pricing':/\blink\b/i.test(caption)?'link':'setup';
-    const opener=setup && intake.first ? hipGreeting(pilot.published_style) : '';
-    const message=setup?(opener ? opener+' ' : '')+'Welcome to Coachline. Open your personal setup link to confirm you’re 18 or older and get started.':review?'Your profile is saved. Please review your progress photo permission before choosing a plan.':!media && /^voice (on|yes|off)$/i.test(caption)?'Your coach replies by text. Here’s your personal link.':await setupReply(intake.stage,intent,Boolean(intake.first));
     try {
-      await sendCoachMessages(sender,pilot.phone_line,message+'\n\n'+link+(setup?'\n\nAfter you submit the form, come back here and send DONE.':'\n\nI’ll text you here when your plan is ready.'),'');
+      if(setup)await sendWelcome(pilot.creator_id,pilot.published_style,link,false);
+      else {
+        const message=review?'Your profile is saved. Please review your progress photo permission before choosing a plan.':await setupReply(intake.stage,intent,Boolean(intake.first));
+        await sendCoachMessages(sender,pilot.phone_line,message+'\n\n'+link+'\n\nI’ll text you here when your plan is ready.','');
+      }
     } catch {
       await db.from('coach_setup_replies').update({claimed_at:'1970-01-01T00:00:00Z'}).eq('creator_id',pilot.creator_id).eq('handle',m.message_handle);
       return new Response(null,{status:503});

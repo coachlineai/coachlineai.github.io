@@ -14,7 +14,7 @@ const script=stripTypeScriptTypes(([personality,photoSource,source].join('\n')).
 
 const sender='+12025550101', line='+12025550102';
 
-async function greeting({service='iMessage',stage='onboarding',failIndicators=false,failSend=false,processingMs=0,declineTyping=false,content='What’s up, Kenny?',duplicateGreeting=false,check,starterState='done',baseline=false,media='',uploadFails=false,age=30,photoConsent=true,detected='front',missing=['front','back','side']}={}) {
+async function greeting({voice=false,direct=false,welcomeSent=false,envelopes=[],spoken=[],service='iMessage',stage='onboarding',failIndicators=false,failSend=false,processingMs=0,declineTyping=false,content='What’s up, Kenny?',duplicateGreeting=false,check,starterState='done',baseline=false,media='',uploadFails=false,age=30,photoConsent=true,detected='front',missing=['front','back','side']}={}) {
   const calls=[];
   let sentBody;
   let handle;
@@ -23,19 +23,19 @@ async function greeting({service='iMessage',stage='onboarding',failIndicators=fa
     storage:{from(){return {async upload(path){calls.push(path);return {error:uploadFails?'upload failed':null}},async info(){return {error:'missing'}}}}},
     from(table){
       const q={select(){return q},eq(){return q},is(){return q},update(values){if(values.photo_saved_at)calls.push('saved photo');return q},
-        maybeSingle(){return {data:table==='coaching_jobs'?{state:starterState,attempts:0,next_at:new Date().toISOString()}:{creator_id:'gateway',phone_line:line}}},
+        maybeSingle(){return {data:table==='creator_elevenlabs_voices'?{voice_id:voice?'fixture':null}:table==='coaching_jobs'?{state:starterState,attempts:0,next_at:new Date().toISOString()}:{creator_id:'gateway',phone_line:line}}},
         single(){return {data:table==='coach_client_intake'?{client_key:'client',creator_id:'enrolled-trainer',first_name:'Keith',photo_consent_version:photoConsent?'progress-photos-v2':null,photo_consent_at:photoConsent?'accepted':null,coaching_paused:false,completed_at:new Date().toISOString(),coaching_processing_consent_at:'test'}:{published_style:{}}}}
       };
       return q;
     },
-    rpc(name){
+    rpc(name,args){
       if(name==='claim_client_chat_turn')calls.push('general photo chat');
       if(name==='save_coach_photo_view')calls.push('saved '+detected);
-      return {data:{coach_photo_set:{key:'starting',missing},save_coach_photo_view:{result:'saved',missing:missing.filter(v=>v!==detected)},client_baseline_step:baseline?{introduced:true,prompt:'Your illustrated photo guide: https://coachlineai.github.io/photo-guide/ — send FRONT, BACK or SIDE for Kenny.'}:null,claim_setup_greeting:!duplicateGreeting,claim_client_phone_turn:'claimed',issue_client_progress_link:'example',client_message_owner:'creator',pilot_client_ready:false,coach_has_paid_access:false,
+      return {data:{claim_welcome_part:welcomeSent && args?.message_part==='welcome'?'delivered':'send',direct_coaching_invite:{token:'invite',slug:'matthias'},coach_photo_set:{key:'starting',missing},save_coach_photo_view:{result:'saved',missing:missing.filter(v=>v!==detected)},client_baseline_step:baseline?{introduced:true,prompt:'Your illustrated photo guide: https://coachlineai.github.io/photo-guide/ — send FRONT, BACK or SIDE for Kenny.'}:null,claim_setup_greeting:!duplicateGreeting,claim_client_phone_turn:'claimed',issue_client_progress_link:'example',client_message_owner:direct?null:'creator',pilot_client_ready:false,coach_has_paid_access:false,
         attributed_client_message_gate:{stage,age:baseline?30:undefined,ready:true,first:true,invite:'example'}}[name]};
     }
   };
-  const ctx=vm.createContext({repeatOpenerInstruction,crypto,isVoiceAttachment,selectReplyVoice:async()=>null,startingPhotoReminder,captureCycle:async()=>false,activity:async()=>{},read:async r=>{const result=await r;if(result.error)throw Error();return result.data},profileFields:'*',modelProfile:()=>({age}),photoPermissionLink:async()=> 'Review photo permission in your onboarding link.',generate:async parts=>parts[0].inlineData?{view:detected,reason:detected==='invalid'?'framing':'ok',facing:'left'}:({message:'Gemini '+JSON.parse(parts[0].text).intent}),createClient:()=>db,Buffer,Response,AbortSignal,console:{warn(){},info(){}},
+  const ctx=vm.createContext({repeatOpenerInstruction,crypto,renderVoiceNote:async(v,script)=>{spoken.push(script);return 'https://example.com/AudioMessage.caf'},isVoiceAttachment,selectReplyVoice:async()=>null,startingPhotoReminder,captureCycle:async()=>false,activity:async()=>{},read:async r=>{const result=await r;if(result.error)throw Error();return result.data},profileFields:'*',modelProfile:()=>({age}),photoPermissionLink:async()=> 'Review photo permission in your onboarding link.',generate:async parts=>parts[0].inlineData?{view:detected,reason:detected==='invalid'?'framing':'ok',facing:'left'}:({message:'Gemini '+JSON.parse(parts[0].text).intent}),createClient:()=>db,Buffer,Response,AbortSignal,console:{warn(){},info(){}},
     performance:{now:()=>clock},setTimeout:(fn,ms)=>{calls.push('wait '+ms); clock+=ms; fn();},
     pilotTurn:async(db,owner,phone,style,handle,caption,media,send)=>{clock+=processingMs; if(content==='done')return false; await send('Your plan'); return true;},
     Deno:{env:{get:()=>undefined},serve:fn=>handle=fn},fetch:async(url,options)=>{
@@ -46,8 +46,7 @@ async function greeting({service='iMessage',stage='onboarding',failIndicators=fa
       calls.push(body.state||path);
       if(path==='mark-read') {await Promise.resolve();calls.push('read settled');}
       if(path==='send-message'){
-        sentBody=body.content;
-        if(!check)assert.ok(body.content.includes('onboarding/#example') || body.content==='Your plan');
+        envelopes.push(body);sentBody=body.content;
         return Response.json(failSend?{}:{message_handle:'sent'});
       }
       if(body.state==='start') assert.equal(body.max_duration_ms,undefined);
@@ -65,16 +64,16 @@ async function greeting({service='iMessage',stage='onboarding',failIndicators=fa
 }
 
 test('the first creator greeting requests a read receipt and typing before sending the link',async()=>{
-  assert.deepEqual(await greeting(),{status:204,calls:['mark-read','read settled','start','wait 3000','send-message','stop']});
+  assert.deepEqual(await greeting(),{status:204,calls:['mark-read','read settled','start','wait 3000','send-message','send-message','stop']});
 });
 test('an indicator outage still delivers the onboarding link',async()=>{
-  assert.deepEqual(await greeting({failIndicators:true}),{status:204,calls:['mark-read','read settled','start','start','wait 3000','send-message','stop']});
+  assert.deepEqual(await greeting({failIndicators:true}),{status:204,calls:['mark-read','read settled','start','start','wait 3000','send-message','send-message','stop']});
 });
 test('a failed reply stops typing and remains retryable',async()=>{
   assert.deepEqual(await greeting({failSend:true}),{status:503,calls:['mark-read','read settled','start','wait 3000','send-message','stop']});
 });
 test('SMS sends only the link and a duplicate onboarding event stays silent',async()=>{
-  assert.deepEqual(await greeting({service:'SMS'}),{status:204,calls:['send-message']});
+  assert.deepEqual(await greeting({service:'SMS'}),{status:204,calls:['send-message','send-message']});
   assert.deepEqual(await greeting({stage:'duplicate'}),{status:204,calls:[]});
 });
 
@@ -84,16 +83,22 @@ test('a generated reply uses time already spent composing',async()=>{
 });
 
 test('a definitive provider rejection still lets the reply through',async()=>{
-  assert.deepEqual(await greeting({declineTyping:true}),{status:204,calls:['mark-read','read settled','start','send-message']});
+  assert.deepEqual(await greeting({declineTyping:true}),{status:204,calls:['mark-read','read settled','start','send-message','send-message']});
 });
 
-test('onboarding uses a fixed age-first invitation without Gemini',async()=>{
-  await greeting({check:body=>assert.match(body,/confirm you’re 18 or older[\s\S]+onboarding\/#example[\s\S]+come back here and send DONE\./)});
+test('My Page sends a separate onboarding URL without repeating age confirmation',async()=>{
+  const envelopes=[],spoken=[];
+  await greeting({voice:true,envelopes,spoken});
+  assert.equal(envelopes[0].media_url,'https://example.com/AudioMessage.caf');
+  assert.equal(envelopes[0].content,undefined);
+  assert.match(spoken[0],/onboarding started/);
+  assert.doesNotMatch(spoken[0],/18|older|DONE|https:/);
+  assert.equal(envelopes[1].content,'https://coachlineai.github.io/onboarding/#example');
   assert.deepEqual((await greeting({duplicateGreeting:true})).calls,[]);
 });
 test('a completion claim follows the saved stage',async()=>{
   for(const [stage,link] of [['onboarding','onboarding/#example'],['payment','photo-guide/']]){
-    await greeting({content:'done',stage,check:body=>{assert.ok(body.includes(stage==='onboarding'?'confirm you’re 18 or older':'Your onboarding is saved'));assert.ok(body.includes(link));}});
+    await greeting({content:'done',stage,check:body=>{if(stage==='payment')assert.match(body,/Your onboarding is saved/);assert.ok(body.includes(link));}});
   }
   await greeting({content:'I did it',stage:'coach',check:body=>assert.match(body,/onboarding is complete/)});
   assert.ok(!(await greeting({content:'done',stage:'coach',starterState:'queued'})).calls.includes('send-message'));
@@ -155,7 +160,7 @@ test('a returning adult must grant photo permission before an attached photo can
 });
 
 test('READY opens onboarding, and DONE after saving asks for starting photos before checkout',async()=>{
-  await greeting({content:'ready',check:body=>{assert.match(body,/onboarding\/#example/);assert.match(body,/send DONE/);}});
+  await greeting({content:'ready',check:body=>{assert.match(body,/onboarding\/#example/);assert.doesNotMatch(body,/send DONE/);}});
   await greeting({content:'done',stage:'payment',check:body=>{assert.match(body,/FRONT, BACK or SIDE/);assert.doesNotMatch(body,/plans.html/);}});
 });
 
@@ -167,7 +172,20 @@ test('uncaptioned photos can reach meal and equipment analysis before baseline c
 
 test('named My Page openers start onboarding and share its duplicate greeting guard',async()=>{
   for(const content of ['Whassup Mathias','Whassup Zoë','Whassup Zoë (@zoe-fitness)']) {
-    await greeting({content,check:body=>assert.match(body,/personal setup link[\s\S]+onboarding\/#example/)});
+    await greeting({content,check:body=>assert.match(body,/^https:.*onboarding\/#example$/)});
     assert.deepEqual((await greeting({content,duplicateGreeting:true})).calls,[]);
+  }
+});
+
+test('direct texts receive the age gate after a voice note, and retries skip a sent note',async()=>{
+  for(const welcomeSent of [false,true]){
+    const spoken=[],envelopes=[];
+    await greeting({voice:true,direct:true,welcomeSent,spoken,envelopes});
+    if(!welcomeSent){
+      assert.match(spoken[0],/18 or older/);
+      assert.ok(envelopes[0].media_url);
+    }
+    assert.equal(envelopes.length,welcomeSent?1:2);
+    assert.equal(envelopes.at(-1).content,'https://coachlineai.github.io/join.html?coach=matthias#direct=invite');
   }
 });
