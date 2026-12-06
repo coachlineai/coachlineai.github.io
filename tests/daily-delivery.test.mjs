@@ -112,7 +112,7 @@ for(const attachment of [null,'product.jpg','demo.mp4']){
       {kind:'coach',hostedMedia:note,body:'My new drink is here.'},{kind:'coach',linkOnly:true,body:links}];
     const job={id:1,job_key:'creator:sample',kind:'creator_message',cursor_index:0,attempts:0,client_id:'client',
       input:{manual:false,broadcastOwner:'trainer',broadcastVoice:'creator-voice'},messages};
-    const expected=[media,note,links].filter(Boolean);
+    const expected=[media,note,...links.split('\n')].filter(Boolean);
     for(const cursor of [0,1]){
       const payloads=[];await check('',{voiceSlot:true,creatorJob:{...job,cursor_index:cursor},mediaPayloads:payloads});
       assert.deepEqual(payloads.map(p=>p.media_url||p.content),expected.slice(cursor));

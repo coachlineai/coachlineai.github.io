@@ -32,7 +32,7 @@ export async function renderVoiceNote(voice:string,text:string,generate:Generate
     stage='spoken summary';
     const script=await conciseSpeech(text,generate);
     stage='synthesis';
-    const opus=await speak(voice,script,'opus_48000_32',language);
+    const opus=await speak(voice,script,'opus_48000_32',language,true);
     stage='audio validation';
     let audio:Uint8Array;
     try{audio=opusCaf(opus);}
@@ -42,7 +42,7 @@ export async function renderVoiceNote(voice:string,text:string,generate:Generate
       console.warn('Retrying voice encoding',formatError instanceof Error?formatError.message:'invalid clip');
       if(await currentVoice()!==voice)return null;
       stage='retry synthesis';
-      const replacement=await speak(voice,script,'opus_48000_32',language);
+      const replacement=await speak(voice,script,'opus_48000_32',language,true);
       stage='retry audio validation';
       audio=opusCaf(replacement);
     }

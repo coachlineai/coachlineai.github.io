@@ -22,6 +22,7 @@ test('voice replies upload a native CAF and verify the served bytes before deliv
     if(String(url).startsWith('https://api.elevenlabs.io/')){
       assert.match(url,/authors-voice.*opus_48000_32/);
       assert.equal(JSON.parse(opts.body).text,'Great work!');
+      assert.equal(JSON.parse(opts.body).voice_settings.stability,0.42);
       speech++;
       if(cancelAfterSpeech)consent=false;
       if(invalidNext){invalidNext=false;return new Response(new Uint8Array(8));}
@@ -101,8 +102,9 @@ test('Spanish and French request explicit pronunciation while English keeps the 
     requests.push(JSON.parse(options.body));return new Response(new Uint8Array([1]));
   });
   for(const [code,text] of [['es','Respira hondo.'],['fr','Respire doucement.'],['en','Take a deep breath.']]){
-    await speak('authors-voice',text,'opus_48000_32',code);
+    await speak('authors-voice',text,'opus_48000_32',code,true);
   }
+  for(const request of requests)assert.deepEqual(request.voice_settings,{stability:0.42,similarity_boost:0.75});
   assert.deepEqual(requests.map(r=>[r.model_id,r.language_code]),[
     ['eleven_flash_v2_5','es'],['eleven_flash_v2_5','fr'],['eleven_multilingual_v2',undefined]]);
 });
