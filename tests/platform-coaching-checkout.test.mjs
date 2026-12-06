@@ -41,6 +41,7 @@ test('Mathias coaching sales stay on the verified platform account',async()=>{
     const {status,fields}=await checkout(mathias,plan);
     assert.equal(status,200);
     assert.equal(fields.get('metadata[creator_id]'),mathias);
+    assert.equal(fields.get('subscription_data[trial_period_days]'),plan==='year'?'3':null);
     assert.ok(![...fields.keys()].some(key=>key.includes('transfer_data')));
   }
   assert.equal((await checkout(mathias,'week','acct_elsewhere')).status,409);

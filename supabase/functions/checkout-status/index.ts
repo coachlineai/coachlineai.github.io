@@ -20,6 +20,7 @@ async function sandbox(plan:Plan,attempt:string) {
   const offer=offers[plan];
   const session=await stripeClient(key).checkout.sessions.create({
     mode:'subscription',
+    ...(plan==='year'?{subscription_data:{trial_period_days:3}}:{}),
     line_items:[{quantity:1,price_data:{currency:'usd',unit_amount:offer.amount,
       product_data:{name:offer.name},recurring:{interval:plan}}}],
     metadata:{coachline_preview:'yes',plan},
@@ -36,9 +37,10 @@ async function reconcile(id:string,stripe:Stripe) {
   if (!order) return null;
   const checked=new Date().toISOString();
   const session=await stripe.checkout.sessions.retrieve(id,{expand:['payment_intent.latest_charge','subscription.latest_invoice']});
+  const annualTrial=order.plan==='year' && session.amount_total===0 && session.metadata?.annual_trial_cents===String(order.amount_cents);
   if (!session.livemode || session.metadata?.creator_id!==order.creator_id ||
       session.metadata?.coachline_plan!==order.plan || session.currency!=='usd' ||
-      session.amount_total!==order.amount_cents) throw Error('Order mismatch');
+      (!annualTrial && session.amount_total!==order.amount_cents)) throw Error('Order mismatch');
   const subscription=session.subscription as Stripe.Subscription|null;
   const invoice=subscription?.latest_invoice as Stripe.Invoice|null;
   const intent=session.payment_intent as Stripe.PaymentIntent|null;
@@ -46,6 +48,8 @@ async function reconcile(id:string,stripe:Stripe) {
   let state='pending';
   let through=order.paid_through;
   if (subscription) {
+    if(annualTrial && subscription.status==='trialing' && subscription.trial_end && session.status==='complete')
+      through=new Date(subscription.trial_end*1000).toISOString();
     if (invoice?.status==='paid' && invoice.amount_paid>0)
       through=new Date(subscription.current_period_end*1000).toISOString();
     if (['canceled','unpaid','incomplete_expired','paused'].includes(subscription.status)) state='ended';
@@ -65,21 +69,22 @@ async function reconcile(id:string,stripe:Stripe) {
   if(readError) throw readError;
   const {data:creator,error:creatorError}=await database.from('coach_preview_sessions').select('phone_line').eq('creator_id',order.creator_id).maybeSingle();
   if(creatorError) throw creatorError;
-  return {state:current.state,plan:current.plan,amount:current.amount_cents,coachPhone:current.state==='active'?creator?.phone_line:null};
+  return {trialing:annualTrial && subscription?.status==='trialing',state:current.state,plan:current.plan,amount:current.amount_cents,coachPhone:current.state==='active'?creator?.phone_line:null};
 }
 
 async function confirmPilot(s:Stripe.Checkout.Session){
   const m=s.metadata;
-  if(s.livemode||m?.coachline_pilot!=='v1'||m.opt_in!=='yes'||!(m.plan==='once'||Object.hasOwn(offers,m.plan))||s.currency!=='usd'||s.amount_total!==Number(m.cents))return null;
-  if(s.payment_status!=='paid')return {sandbox:true,state:s.status==='expired'?'ended':'pending'};
+  const trial=m?.plan==='year' && m.annual_trial_cents===m.cents && s.amount_total===0 && s.status==='complete' && !!s.subscription;
+  if(s.livemode||m?.coachline_pilot!=='v1'||m.opt_in!=='yes'||!(m.plan==='once'||Object.hasOwn(offers,m.plan))||s.currency!=='usd'||(!trial && s.amount_total!==Number(m.cents)))return null;
+  if(s.payment_status!=='paid' && !trial)return {sandbox:true,state:s.status==='expired'?'ended':'pending'};
   const database=db();
   const record=await database.from('coach_client_intake').select('phone,creator_id').eq('client_key',m.client_id).eq('creator_id',m.creator_id).single();
   if(record.error)throw record.error;
-  const saved=await database.rpc('confirm_test_checkout',{client:m.client_id,session_ref:s.id,selected:m.plan,cents:s.amount_total});
+  const saved=await database.rpc('confirm_test_checkout',{client:m.client_id,session_ref:s.id,selected:m.plan,cents:Number(m.cents)});
   if(saved.error)throw saved.error;
   const line=await database.rpc('pilot_contact_line',{owner_id:m.creator_id,sender:record.data.phone});
   if(line.error)throw line.error;
-  return {state:'active',sandbox:true,plan:m.plan,amount:s.amount_total,coachPhone:line.data};
+  return {trialing:trial,state:'active',sandbox:true,plan:m.plan,amount:Number(m.cents),coachPhone:line.data};
 }
 
 Deno.serve(async req=>{
@@ -144,7 +149,7 @@ Deno.serve(async req=>{
       const s=await stripeClient(key).checkout.sessions.retrieve(id);
       if(s.metadata?.coachline_pilot==='v1'){const result=await confirmPilot(s);return result?reply(result):reply({error:'Unknown checkout'},404);}
       if(s.livemode || s.metadata?.coachline_preview!=='yes')return reply({error:'Unknown checkout'},404);
-      return reply({demo:true,state:s.payment_status==='paid'?'active':'pending',plan:s.metadata.plan,amount:s.amount_total});
+      return reply({demo:true,trialing:s.metadata.plan==='year' && s.amount_total===0,state:s.status==='complete' && (s.payment_status==='paid'||s.payment_status==='no_payment_required')?'active':'pending',plan:s.metadata.plan,amount:s.metadata.plan==='year' && s.amount_total===0?offers.year.amount:s.amount_total});
     }
     const key=Deno.env.get('STRIPE_SECRET_KEY')||'';
     if(!/^(sk|rk)_live_/.test(key))return reply({error:'Payments unavailable'},503);

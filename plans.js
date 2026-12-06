@@ -28,7 +28,7 @@ async function billing(action,extra={}){
 }
 function showTerms(){
   const amount=currency(prices[selected]);
-  document.querySelector('#terms').textContent=amount+' billed every '+selected+'. Renews until canceled.';
+  document.querySelector('#terms').textContent=selected==='year'?'3 days free, then '+amount+' per year. Renews annually until canceled.':amount+' billed weekly starting today. Renews until canceled.';
   pay.disabled=!available || (needsConsent&&!consent.checked);
 }
 function draw(){
@@ -38,9 +38,23 @@ function draw(){
     if(!Number.isInteger(amount)||amount<50)continue;
     const card=document.createElement('div');
     card.className='card';
-    card.innerHTML='<label><input type="radio" name="plan"><strong></strong><b class="amount"></b></label>';
+    card.innerHTML='<label><input type="radio" name="plan"><strong></strong><small></small><b class="amount"></b></label>';
     card.querySelector('strong').textContent=titles[id];
-    card.querySelector('.amount').textContent=currency(amount)+(id==='week'?' / wk':' / yr');
+    const label=card.querySelector('label');
+    const detail=card.querySelector('small');
+    detail.textContent=id==='year'?'3 days free':'Billed weekly';
+    if(id==='year'){
+      detail.className='trial';
+      if(Number.isInteger(prices.reference) && prices.reference>amount){
+        const reference=document.createElement('s');
+        reference.setAttribute('aria-label','Annual reference price '+currency(prices.reference));
+        reference.textContent=currency(prices.reference);
+        label.insertBefore(reference,label.lastElementChild);
+      }
+    }else label.lastElementChild.style.marginTop='auto';
+    const unit=document.createElement('span');
+    unit.textContent=id==='year'?' / year':' / week';
+    card.querySelector('.amount').append(currency(amount),unit);
     const radio=card.querySelector('input');
     radio.value=id;
     radio.checked=id===selected;
@@ -60,7 +74,7 @@ async function refreshVerification(){
 setInterval(refreshVerification,15000);
 document.addEventListener('visibilitychange',refreshVerification);
 async function load(){
-  if(preview){sessionStorage.removeItem('coachline-preview-line');prices={week:799,year:3199};available=true;pay.textContent='Preview checkout';note.textContent='Try checkout without making a payment.';}
+  if(preview){sessionStorage.removeItem('coachline-preview-line');prices={week:799,year:3199,reference:38388};available=true;pay.textContent='Preview checkout';note.textContent='Try checkout without making a payment.';}
   else if(legacy){
     throw Error('Text your coach for your current pilot checkout link.');
   }else if(ticket||offer){

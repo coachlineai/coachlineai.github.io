@@ -12,7 +12,7 @@ function button(label,handler){
   el('action').onclick=handler;
   el('action').hidden=false;
 }
-function order(plan,cents,preview){
+function order(plan,cents,preview,trial=false){
   const offer=offers[plan];
   if(!offer || !Number.isSafeInteger(cents))throw Error('Unknown plan');
   el('name').textContent=money(cents);
@@ -20,7 +20,8 @@ function order(plan,cents,preview){
   const launch=plan==='once' && cents===9999;
   const rows=[[offer.name,launch?'$120.00':money(cents)]];
   if(launch)rows.push(['Launch discount','−$20.01']);
-  rows.push([preview?'Demo total':'Amount paid',money(cents)]);
+  rows.push([trial?'Due at signup':preview?'Demo total':'Amount paid',money(trial?0:cents)]);
+  if(trial)el('caption').textContent='3 days free, then '+money(cents)+' per year until canceled.';
   const list=el('totals');
   list.replaceChildren();
   for(const [name,amount] of rows){
@@ -71,7 +72,7 @@ async function confirmPayment(){
     if(!response.ok)throw Error('Could not verify session');
     const result=await response.json();
     if(result.state==='active'){
-      order(result.plan,result.amount,result.demo);
+      order(result.plan,result.amount,result.demo,result.trialing);
       if(result.demo){el('sample').hidden=false;el('back').href='./plans.html#preview';publicDemoComplete();return;}
       if(result.sandbox){
         el('heading').textContent='Test payment confirmed';
@@ -79,7 +80,7 @@ async function confirmPayment(){
         if(/^\+[1-9]\d{7,14}$/.test(result.coachPhone)){el('sms').href='sms:'+result.coachPhone;el('sms').hidden=false;}
         return;
       }
-      el('heading').textContent='Payment confirmed';
+      el('heading').textContent=result.trialing?'Your 3-day free trial has started':'Payment confirmed';
       el('message').textContent='Your plan is active. To get personalized plans and Friday check-ins, text COACH ON. Google Gemini processes your questionnaire and any voice notes, check-in photos or workout screenshots you share. Your trainer can read voice note transcripts and see your uploads. You can text COACH OFF anytime. On iMessage, your trainer’s reply setting applies automatically.';
       if(/^\+[1-9]\d{7,14}$/.test(result.coachPhone)){
         el('sms').href='sms:'+result.coachPhone;el('sms').hidden=false;
@@ -102,7 +103,7 @@ const plan=params.get('preview');
 if(Object.hasOwn(offers,plan)){
   el('back').href='./plans.html#preview&plan='+plan;
   el('sample').hidden=false;
-  order(plan,personalDemo?Number(params.get('cents')||offers[plan].amount):offers[plan].amount,true);
+  order(plan,personalDemo?Number(params.get('cents')||offers[plan].amount):offers[plan].amount,true,plan==='year');
   el('heading').textContent='Preview your checkout';
   el('message').textContent='Try the confirmation step without entering payment details.';
   if(personalDemo){
