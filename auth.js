@@ -8,7 +8,8 @@ const callback=new URL('signin.html',location.href).href;
 const draftTest = mode==='signin' && new URLSearchParams(location.search).get('test');
 const destination = draftTest && /^[a-z0-9][a-z0-9-]{2,59}$/.test(draftTest)
   ? 'join.html?test='+encodeURIComponent(draftTest) : 'dashboard.html';
-async function redirectSignedIn(){const {data:{session}}=await db.auth.getSession();if(session&&!recovery){const {data:{user}}=await db.auth.getUser();if(user)location.replace(destination);}}
+const destinationFor = user => user?.app_metadata?.coachline_role === 'admin' ? 'admin.html' : destination;
+async function redirectSignedIn(){const {data:{session}}=await db.auth.getSession();if(session&&!recovery){const {data:{user}}=await db.auth.getUser();if(user)location.replace(destinationFor(user));}}
 
 window.addEventListener('pageshow',e=>{if(e.persisted)redirectSignedIn();});
 db.auth.onAuthStateChange(event=>{if(event==='PASSWORD_RECOVERY'){recovery=true;if(mode!=='reset')location.replace('reset-password.html');}});
@@ -25,13 +26,14 @@ form.onsubmit=async e=>{e.preventDefault();if(!form.reportValidity())return;busy
   const {error}=await db.auth.updateUser({password});if(error)throw error;
   await db.auth.signOut({scope:'global'});location.replace('signin.html?reset=success');
  }else{
-  const {error}=await db.auth.signInWithPassword({email,password});if(error)throw error;location.replace(destination);
+  const address = email.toLowerCase() === 'admin' ? 'admin@accounts.coachline.invalid' : email;
+  const {data,error}=await db.auth.signInWithPassword({email:address,password});if(error)throw error;location.replace(destinationFor(data.user));
  }
 }catch(e){message(e.message||'Unable to continue. Please try again.');}finally{busy(false);}};
 form.querySelector('[type=submit]').disabled = false;
 redirectSignedIn().catch(() => message('Unable to check your session. You can try signing in again.'));
 $('#toggle-password').onclick=()=>{const p=$('#password');p.type=p.type==='password'?'text':'password';$('#toggle-password').textContent=p.type==='password'?'Show password':'Hide password';};
-$('#forgot-password')?.addEventListener('click',async()=>{const email=$('#email');if(!email.reportValidity())return;try{const {error}=await db.auth.resetPasswordForEmail(email.value.trim(),{redirectTo:new URL('reset-password.html',location.href).href});if(error)throw error;message('If an account exists for that email, you’ll receive a password reset link.');}catch(e){message(e.message);}});
+$('#forgot-password')?.addEventListener('click',async()=>{const email=$('#email');if(!email.reportValidity())return;if(!email.value.includes('@'))return message('Use your account email for password recovery.');try{const {error}=await db.auth.resetPasswordForEmail(email.value.trim(),{redirectTo:new URL('reset-password.html',location.href).href});if(error)throw error;message('If an account exists for that email, you’ll receive a password reset link.');}catch(e){message(e.message);}});
 if(new URLSearchParams(location.search).get('reset')==='success')message('Password updated. Sign in with your new password.');
 const dialog=$('.auth-dialog');
 const legal={privacy:['Privacy notice','CoachLine uses Supabase to store your account profile, authentication data, page drafts, and uploaded images. Published page content is public. Your password is handled by Supabase Auth and is never stored in your profile. GitHub Pages hosts this website. For creator messaging verification, Coachline sends your mobile number to Sendblue and records the verification request in a private GitHub issue accessible to the Coachline team.'],terms:['Creator preview','CoachLine is an early creator-page preview. Only publish images and content you have permission to use. The messaging button opens the configured phone number; publishing a page does not activate an AI messaging service or create a subscription.']};
