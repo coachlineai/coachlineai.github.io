@@ -172,11 +172,11 @@ Deno.serve(async req => {
 });
 
 // The client may never see the native indicator. Only acknowledge slow answers.
-function slowReplyNotice(send:()=>Promise<unknown>){
+function slowReplyNotice(send:()=>Promise<unknown>,delay=8000){
   let pending:Promise<unknown>|undefined;
   const timer=setTimeout(()=>{
     pending=send().catch(()=>console.warn('Wait notice delivery unconfirmed'));
-  },8000);
+  },delay);
   return async()=>{clearTimeout(timer);await pending;};
 }
 
@@ -212,6 +212,7 @@ async function onboardingNudge(text:string,hip:boolean,direct:boolean){
 }
 
 async function handleInbound(req: Request, acknowledge: (number: string, line: string, service: unknown) => Promise<void>, beforeReply: () => Promise<void>) {
+  const receivedAt=Date.now();
   let takeoverClient:string|null=null;
   let beginPaidTyping: (() => Promise<void>) | undefined;
   async function sendCoachMessages(number: string, line: string, answer: string, demo: string, photo = '') {
@@ -480,51 +481,79 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
       || (translated.match(/\{\{LINK_\d+\}\}/g)||[]).length!==urls.length)throw Error('Translation unavailable');
     return translated.replace(/\{\{LINK_(\d+)\}\}/g,(_:string,i:string)=>urls[Number(i)-1]);
   }
+  let finishVoiceNotice:(()=>Promise<void>)|undefined;
+  let noticeAttempted=false;
+  async function sendVoiceNotice(){
+    if(noticeAttempted)return;
+    noticeAttempted=true;
+    const current=await db.from('coach_client_intake').select('creator_takeover,coaching_paused,coaching_processing_consent_at').eq('client_key',profile.client_key).single();
+    if(current.error || !current.data?.coaching_processing_consent_at || current.data.creator_takeover || current.data.coaching_paused)return;
+    const message=replyLanguage==='es'?'¡Te leí! Dame un segundo, te mando un audio.':
+      replyLanguage==='fr'?'Bien reçu ! Je te prépare un vocal.':
+      hipGreeting(pilot.published_style,profile.sex)==='Whassup bro!'?'Got you, bro. Give me a sec on that voice note.':
+      hipGreeting(pilot.published_style)?'Got you! Give me a sec on that voice note.':'Got your message. Give me a moment for the voice note.';
+    await deliverCoachMessages(sender,pilot.phone_line,message,'');
+  }
+  const remainingWait=()=>Math.max(0,8000-(Date.now()-receivedAt));
+  function startVoiceNotice(voice:string|null|undefined){
+    if(voice && !finishVoiceNotice)finishVoiceNotice=slowReplyNotice(sendVoiceNotice,remainingWait());
+  }
   const chooseVoice=()=>selectReplyVoice(db,profile.client_key,pilot.creator_id,m.service,'chat:'+m.message_handle);
   async function sendCoachingReply(answer:string,voice:string|null|undefined,demo='',photo=''){
-    answer=await matchLanguage(answer);
-    deliveredAnswer=answer;
-    if(voice===null){
-      await sendCoachMessages(sender,pilot.phone_line,answer.includes('https://coachlineai.github.io/progress/')?answer:await withDashboard(answer),demo,photo);
-      return true;
-    }
-    const {script,links}=spokenReply(answer,Infinity);
-    const spoken=script || (links?'Here’s the link you asked for.':'');
-    const note=voice && spoken && await prepareVoiceNote(db,profile.client_key,pilot.creator_id,voice,spoken,generate,replyLanguage);
-    if(note){
-      let accepted=false;
-      try{
-        await sendCoachMessages(sender,pilot.phone_line,'','',note);
-        accepted=true;
-      }catch(err){
-        if(!(err instanceof Error) || err.message!=='send declined')throw err;
-      }
-      if(accepted){
-        let dashboard='';
-        if(profile.coaching_processing_consent_at && !links.includes('coachlineai.github.io/progress/')){
-          try{dashboard=await progressLink(db,profile.client_key,'today');}
-          catch{console.warn('Dashboard link unavailable after voice delivery');}
-        }
-        const followup=voiceLinks(links,demo,photo,dashboard);
-        if(followup){
-          try{await sendCoachMessages(sender,pilot.phone_line,followup,'');}
-          catch(err){
-            // Only the link can be retried. An ambiguous provider acknowledgement needs review.
-            const state=err instanceof Error && err.message==='send declined'?'queued':'review';
-            await read(db.from('coaching_jobs').upsert({client_id:profile.client_key,job_key:'links:'+m.message_handle,
-              kind:'reply',state,input:{linkOnly:true},messages:[{kind:'coach',body:followup,linkOnly:true}]},
-              {onConflict:'client_id,job_key',ignoreDuplicates:true}));
-          }
-        }
+    startVoiceNotice(voice);
+    try{
+      answer=await matchLanguage(answer);
+      deliveredAnswer=answer;
+      if(voice===null){
+        await sendCoachMessages(sender,pilot.phone_line,answer.includes('https://coachlineai.github.io/progress/')?answer:await withDashboard(answer),demo,photo);
         return true;
       }
-    }
-    // Queue the same answer and retain its original mixed-mode reservation on retries.
-    await read(db.from('coaching_jobs').upsert({client_id:profile.client_key,job_key:'voice:'+m.message_handle,kind:'reply',
-      input:{voiceTurn:m.message_handle,requireAudio:!!voice,replyLanguage,message:answer,demo,photo}},
-      {onConflict:'client_id,job_key',ignoreDuplicates:true}));
-    await read(db.from('coach_phone_turns').update({state:'voice_queued',answer}).eq('handle',m.message_handle).eq('state','processing'));
-    return false;
+      const {script,links}=spokenReply(answer,Infinity);
+      const spoken=script || (links?'Here’s the link you asked for.':'');
+      const note=voice && spoken && await prepareVoiceNote(db,profile.client_key,pilot.creator_id,voice,spoken,generate,replyLanguage);
+      if(note){
+        let accepted=false;
+        try{
+          await finishVoiceNotice?.();
+          await sendCoachMessages(sender,pilot.phone_line,'','',note);
+          accepted=true;
+        }catch(err){
+          if(!(err instanceof Error) || err.message!=='send declined')throw err;
+        }
+        if(accepted){
+          let dashboard='';
+          if(profile.coaching_processing_consent_at && !links.includes('coachlineai.github.io/progress/')){
+            try{dashboard=await progressLink(db,profile.client_key,'today');}
+            catch{console.warn('Dashboard link unavailable after voice delivery');}
+          }
+          const followup=voiceLinks(links,demo,photo,dashboard);
+          if(followup){
+            try{await sendCoachMessages(sender,pilot.phone_line,followup,'');}
+            catch(err){
+              // Only the link can be retried. An ambiguous provider acknowledgement needs review.
+              const state=err instanceof Error && err.message==='send declined'?'queued':'review';
+              await read(db.from('coaching_jobs').upsert({client_id:profile.client_key,job_key:'links:'+m.message_handle,
+                kind:'reply',state,input:{linkOnly:true},messages:[{kind:'coach',body:followup,linkOnly:true}]},
+                {onConflict:'client_id,job_key',ignoreDuplicates:true}));
+            }
+          }
+          return true;
+        }
+      }
+      await finishVoiceNotice?.();
+      // Queue the same answer and retain its original mixed-mode reservation on retries.
+      await read(db.from('coaching_jobs').upsert({client_id:profile.client_key,job_key:'voice:'+m.message_handle,kind:'reply',
+        input:{voiceTurn:m.message_handle,requireAudio:!!voice,replyLanguage,message:answer,demo,photo}},
+        {onConflict:'client_id,job_key',ignoreDuplicates:true}));
+      await read(db.from('coach_phone_turns').update({state:'voice_queued',answer}).eq('handle',m.message_handle).eq('state','processing'));
+      if(voice && !noticeAttempted){
+        // Give a quick worker retry the same chance to arrive silently.
+        await new Promise(resolve=>setTimeout(resolve,remainingWait()));
+        const job=await db.from('coaching_jobs').select('state').eq('client_id',profile.client_key).eq('job_key','voice:'+m.message_handle).maybeSingle();
+        if(job.data?.state==='queued')await sendVoiceNotice().catch(()=>console.warn('Queued voice notice unavailable'));
+      }
+      return false;
+    }finally{await finishVoiceNotice?.();}
   }
   const adult=(modelProfile(profile).age ?? 0)>=18;
   if(!adult){
@@ -722,6 +751,7 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
   if (claim!=='claimed') return done();
   await beginPaidTyping();
   let replyVoice=voiceUrl?null:await chooseVoice();
+  startVoiceNotice(replyVoice);
   const finishWaitNotice=voiceUrl || replyVoice!==null ? async()=>{} : slowReplyNotice(()=>deliverCoachMessages(sender,pilot.phone_line,'Got your message. I’m working on your reply.',''));
   const turns=()=>db.from('coach_phone_turns');
   let phase='generation_failed';
@@ -764,6 +794,7 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
         return done();
       }
       replyVoice=await chooseVoice();
+      startVoiceNotice(replyVoice);
     }
     const {data:previous,error} = await turns().select('question,answer,received_at').eq('creator_id',pilot.creator_id).eq('client_phone',sender).eq('state','accepted').order('received_at',{ascending:false}).limit(7);
     if(error) throw error;
@@ -845,6 +876,6 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
     }
     const failed = await turns().update({state:phase}).eq('handle',m.message_handle).select('handle').single();
     if (failed.error) console.error('Could not save failed coaching turn', failed.error.code);
-  }finally{await finishWaitNotice();}
+  }finally{await finishWaitNotice();await finishVoiceNotice?.();}
   return done();
 }

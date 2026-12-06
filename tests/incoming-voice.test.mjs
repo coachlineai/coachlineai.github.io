@@ -34,7 +34,7 @@ const source=readFileSync(new URL('../supabase/functions/coach-inbound/index.ts'
 const script=stripTypeScriptTypes(source.replace(/^import .*;$/gm,''));
 const question='How many sets of squats should I do today?';
 const sender='+12025550104',line='+12025550105',reply='Start with the two sets on your plan.';
-async function incoming({words=question,content='',lang='en',localized='',eligible=true,consent=true,age=30,paused=false,voice=false,brokenAudio=false,sendStatus=200,linkStatus=200,answer=reply,duplicate=false,baseline=false,goal='Maintain',attached=clip,menu=false,lastAnswer='',food=false,style={},sex='Male'}={}){
+async function incoming({words=question,content='',lang='en',localized='',eligible=true,consent=true,age=30,paused=false,voice=false,brokenAudio=false,sendStatus=200,linkStatus=200,answer=reply,duplicate=false,baseline=false,goal='Maintain',attached=clip,menu=false,lastAnswer='',food=false,style={},sex='Male',slowVoice=false}={}){
   const updates=[],sent=[],captures=[],history=[],writes=[];
   const profile={client_key:'client',creator_id:'owner',birth_date:(2026-age)+'-01-01',coaching_paused:paused,
     voice_imessage:true,coaching_processing_consent_at:consent?'yes':null,photo_consent_at:(baseline||menu)?'yes':null,photo_consent_version:(baseline||menu)?'progress-photos-v2':null,photo_saved_at:menu?'yes':null,coaching_goal:goal,sex,routine_zone:menu?'UTC':null};
@@ -57,7 +57,8 @@ async function incoming({words=question,content='',lang='en',localized='',eligib
       return Promise.resolve({data:answers[name]});
     }
   };
-  const ctx=vm.createContext({Buffer,Response,AbortSignal,URL,console,setTimeout,clearTimeout,
+  let fireNotice;
+  const ctx=vm.createContext({Buffer,Response,AbortSignal,URL,console,setTimeout:slowVoice?(fn)=>{fireNotice=fn;return 1}:setTimeout,clearTimeout,
     hipGreeting,reportedGoal,reminderPreferences,repeatedRequest,repeatOpenerInstruction,addReminderOpener,startingPhotoReminder,planReminder,mealPhotoSlot,Deno:{serve(){},env:{get(){return undefined}}},createClient:()=>db,modelProfile:()=>({age}),activity,read,consentCopy,profileFields:'*',
     photoCaption:()=>null,modelRequest:async(_url,opts)=>{
       history.push(JSON.parse(opts.body).contents.at(-1).parts);
@@ -69,6 +70,7 @@ async function incoming({words=question,content='',lang='en',localized='',eligib
     routineClock:()=>menu?{weekday:'Monday',day:'2026-12-07',meal:'Breakfast'}:null,dailyAccountability:()=>menu?{date:'2026-12-07',mealPeriod:'Breakfast',loggedMeals:[],scheduledWorkout:'Squats',workoutLogged:false}:null,currentPlans:async()=>menu?{meal:'Monday: Breakfast: eggs | Lunch: rice',workout:'Monday: Squats'}:{},trainerInstructions:()=>'',visualInstructions:()=>'',
     mealVisualReply:text=>({text,photo:''}),formatCoachText:text=>text,spokenReply,voiceLinks,
     selectReplyVoice:async()=>voice?'trainer-voice':null,prepareVoiceNote:async(_db,_client,_creator,id,text,_generate,language)=>{speechLanguage=language;
+      if(slowVoice)fireNotice();
       assert.equal(id,'trainer-voice');speech=text;return brokenAudio?null:'https://example.org/AudioMessage.caf';
     },
     fetch:async(_url,options)=>{sent.push(JSON.parse(options.body));return Response.json({message_handle:'sent'},{status:sent.length===2?linkStatus:sendStatus})}
@@ -94,6 +96,14 @@ test('a paid client can speak a coaching question with photo permissions off and
     if(voice){assert.equal(result.sent[0].media_url,'https://example.org/AudioMessage.caf');assert.equal(result.speech,reply)}
     else assert.ok(result.sent[0].content.startsWith(reply));
   }
+});
+
+test('slow voice generation sends one heads-up before audio and dashboard link',async()=>{
+  const {sent}=await incoming({voice:true,slowVoice:true});
+  assert.equal(sent.length,3);
+  assert.match(sent[0].content,/voice note/i);
+  assert.ok(sent[1].media_url);
+  assert.match(sent[2].content,/progress/);
 });
 
 test('retains a typed caption as context and logs a clear spoken workout completion',async()=>{
