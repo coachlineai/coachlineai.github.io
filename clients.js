@@ -1,4 +1,4 @@
-import {liveRoster,leaveRoster} from './client-roster.js?v=creator-workspace';
+import {liveRoster,leaveRoster} from './client-roster.js?v=payment-badges-2';
 import { escapeHtml as e } from './profile-render.js';
 
 const periods = ['Morning','Afternoon','Evening'];

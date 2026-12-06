@@ -113,6 +113,14 @@ main h1 { font-size: clamp(28px,2.5vw,38px); line-height: 1.14; letter-spacing: 
   display: inline-block; width: max-content; white-space: nowrap; vertical-align: middle;
   border-radius: 999px; padding: 2px 7px; font-size: 11px; line-height: 16px; font-weight: 700;
 }
+.payment-tag {
+  display: inline-grid;
+  place-items: center;
+  inline-size: 60px;
+  block-size: 20px;
+  padding: 0;
+  border-radius: 6px;
+}
 .payment-tag.neutral { background: #ececf1; color: #50525c; }
 .payment-tag.paid { background: #dff3e8; color: #1d6446; }
 .payment-tag.pending { background: #fcf0d5; color: #795415; }
