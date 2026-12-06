@@ -14,7 +14,7 @@ const script=stripTypeScriptTypes(([personality,photoSource,source].join('\n')).
 
 const sender='+12025550101', line='+12025550102';
 
-async function greeting({voice=false,direct=false,seen=false,welcomeSent=false,envelopes=[],spoken=[],service='iMessage',stage='onboarding',failIndicators=false,failSend=false,processingMs=0,declineTyping=false,content='What’s up, Kenny?',duplicateGreeting=false,check,starterState='done',baseline=false,media='',uploadFails=false,age=30,photoConsent=true,detected='front',missing=['front','back','side']}={}) {
+async function greeting({canSpeak=true,pilot=true,voice=false,direct=false,seen=false,welcomeSent=false,envelopes=[],spoken=[],service='iMessage',stage='onboarding',failIndicators=false,failSend=false,processingMs=0,declineTyping=false,content='What’s up, Kenny?',duplicateGreeting=false,check,starterState='done',baseline=false,media='',uploadFails=false,age=30,photoConsent=true,detected='front',missing=['front','back','side']}={}) {
   const calls=[];
   let sentBody;
   let handle;
@@ -31,13 +31,13 @@ async function greeting({voice=false,direct=false,seen=false,welcomeSent=false,e
     rpc(name,args){
       if(name==='claim_client_chat_turn')calls.push('general photo chat');
       if(name==='save_coach_photo_view')calls.push('saved '+detected);
-      return {data:{onboarding_link_seen:seen,claim_welcome_part:welcomeSent && args?.message_part==='welcome'?'delivered':'send',direct_coaching_invite:{token:'invite',slug:'matthias'},coach_photo_set:{key:'starting',missing},save_coach_photo_view:{result:'saved',missing:missing.filter(v=>v!==detected)},client_baseline_step:baseline?{introduced:true,prompt:'Your illustrated photo guide: https://coachlineai.github.io/photo-guide/ — send FRONT, BACK or SIDE for Kenny.'}:null,claim_setup_greeting:!duplicateGreeting,claim_client_phone_turn:'claimed',issue_client_progress_link:'example',client_message_owner:direct?null:'creator',pilot_client_ready:false,coach_has_paid_access:false,
+      return {data:{reserve_setup_reply:canSpeak,onboarding_link_seen:seen,claim_welcome_part:welcomeSent && args?.message_part==='welcome'?'delivered':'send',direct_coaching_invite:{token:'invite',slug:'matthias'},coach_photo_set:{key:'starting',missing},save_coach_photo_view:{result:'saved',missing:missing.filter(v=>v!==detected)},client_baseline_step:baseline?{introduced:true,prompt:'Your illustrated photo guide: https://coachlineai.github.io/photo-guide/ — send FRONT, BACK or SIDE for Kenny.'}:null,claim_setup_greeting:!duplicateGreeting,claim_client_phone_turn:'claimed',issue_client_progress_link:'example',client_message_owner:direct?null:'creator',pilot_client_ready:false,coach_has_paid_access:false,
         attributed_client_message_gate:{stage,age:baseline?30:undefined,ready:true,first:true,invite:'example'}}[name]};
     }
   };
   const ctx=vm.createContext({repeatOpenerInstruction,crypto,renderVoiceNote:async(v,script)=>{spoken.push(script);return 'https://example.com/AudioMessage.caf'},isVoiceAttachment,selectReplyVoice:async()=>null,startingPhotoReminder,captureCycle:async()=>false,activity:async()=>{},read:async r=>{const result=await r;if(result.error)throw Error();return result.data},profileFields:'*',modelProfile:()=>({age}),photoPermissionLink:async()=> 'Review photo permission in your onboarding link.',generate:async parts=>parts[0].inlineData?{view:detected,reason:detected==='invalid'?'framing':'ok',facing:'left'}:({message:'Gemini '+JSON.parse(parts[0].text).intent}),createClient:()=>db,Buffer,Response,AbortSignal,console:{warn(){},info(){}},
     performance:{now:()=>clock},setTimeout:(fn,ms)=>{calls.push('wait '+ms); clock+=ms; fn();},
-    pilotTurn:async(db,owner,phone,style,handle,caption,media,send)=>{clock+=processingMs; if(content==='done')return false; await send('Your plan'); return true;},
+    pilotTurn:async(db,owner,phone,style,handle,caption,media,send)=>{clock+=processingMs; if(!pilot || content==='done')return false; await send('Your plan'); return true;},
     Deno:{env:{get:()=>undefined},serve:fn=>handle=fn},fetch:async(url,options)=>{
       const body=JSON.parse(options.body);
       assert.equal(body.number,sender);
@@ -204,5 +204,23 @@ test('unfinished intake acknowledges follow-ups without answering, then sends th
     assert.equal(envelopes.length,2);
     assert.ok(envelopes[0].media_url);
     assert.match(envelopes[1].content,direct?/join.html.*#direct=/:/onboarding\/#/);
+  }
+});
+
+test('after the fourth reserved reply only the relevant URL is sent',async()=>{
+  for(const [options,url] of [
+    [{direct:true},'join.html?coach=matthias#direct=invite'],
+    [{},'onboarding/#example'],
+    [{stage:'payment',photoConsent:false},'onboarding/#review=example&next=plans'],
+    [{stage:'payment'},'plans.html#intake=example']
+  ]){
+    for(const canSpeak of [true,false]){
+      const spoken=[],envelopes=[];
+      await greeting({...options,content:'I just want to talk',pilot:false,seen:true,canSpeak,voice:true,spoken,envelopes});
+      assert.equal(spoken.length,canSpeak?1:0);
+      assert.equal(envelopes.length,canSpeak?2:1);
+      assert.equal(envelopes.at(-1).content,'https://coachlineai.github.io/'+url);
+      assert.equal(envelopes.at(-1).media_url,undefined);
+    }
   }
 });

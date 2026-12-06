@@ -184,22 +184,6 @@ function completionText(text:string){
   return /^(?:done|i(?:['’]m| am) done|i did it|all done|(?:i (?:just )?)?(?:finished|completed|did)(?: (?:the|my))? (?:onboarding|profile|setup)|onboarding (?:done|complete))[.!✅\s]*$/iu.test(text);
 }
 
-async function setupReply(stage:string,intent:string,first:boolean){
-  const setup=stage==='onboarding';
-  const next=setup?'Finish your profile, then choose your plan.':'Your profile is saved. Choose your plan to finish setup.';
-  const fallback=intent==='completion' && setup?'Almost there. Your profile still shows as unfinished. '+next:next;
-  try{
-    // Stage and intent are sufficient. Keep phone, invitation and raw message out of the model request.
-    const result=await generate([{text:JSON.stringify({stage,intent,first})}],
-      'Write a casual, friendly text for Coachline’s AI fitness coach. One or two short sentences. '+
-      (setup?'The profile is unfinished. Ask them to finish their profile and choose a plan.':'The profile is complete and checkout is unfinished. Acknowledge their saved profile and ask them to choose a plan.')+
-      ' On the first greeting introduce yourself as their AI coach. If they say they finished, gently tell them which step still shows as incomplete. No shaming, fitness advice, invented facts, URLs, or instructions to text done. The app adds their link and final instruction.',
-      {type:'OBJECT',properties:{message:{type:'STRING'}},required:['message']},6000);
-    const message=result.message?.trim();
-    return message && message.length<=350 && !/(?:https?:|www\.)/i.test(message)?message:fallback;
-  }catch{return fallback;}
-}
-
 // Before intake, only a coarse intent reaches Gemini. All spoken options redirect to setup.
 async function onboardingNudge(text:string,hip:boolean,direct:boolean){
   const intent=/\b(?:talk|chat|vent|hang out)\b/i.test(text)?'chat':
@@ -260,8 +244,8 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
   let caption = typeof m.content === 'string' ? m.content.trim() : '';
   let media = typeof m.media_url === 'string' ? m.media_url.trim() : '';
   if ((!caption && !media) || caption.length>1000 || typeof m.message_handle !== 'string' || !m.message_handle || m.message_handle.length>200) return done();
-  async function sendWelcome(owner:string,style:unknown,link:string,direct:boolean){
-    const stageName=direct?'age':'onboarding';
+  async function sendSetupLink(owner:string,style:unknown,link:string,stageName:string){
+    const direct=stageName==='age';
     async function sendPart(part:string,deliver:()=>Promise<void>){
       const args={owner_id:owner,inbound_handle:m.message_handle,message_part:part};
       const claim=await read(db.rpc('claim_welcome_part',args));
@@ -275,11 +259,15 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
       if(part==='link')await read(db.rpc('finish_onboarding_link',{owner_id:owner,sender,inbound_handle:m.message_handle,stage_name:stageName}));
       else await read(db.rpc('finish_welcome_part',{...args,accepted:true}));
     }
-    await sendPart('welcome',async()=>{
+    const canSpeak=await read(db.rpc('reserve_setup_reply',{owner_id:owner,sender,stage_name:stageName,inbound_handle:m.message_handle}));
+    if(typeof canSpeak!=='boolean')throw Error('Setup reply decision unavailable');
+    if(canSpeak)await sendPart('welcome',async()=>{
       const hip=Boolean(hipGreeting(style));
       const seen=await read(db.rpc('onboarding_link_seen',{owner_id:owner,sender,stage_name:stageName}));
       let script:string;
-      if(seen)script=await onboardingNudge(caption,hip,direct);
+      if(stageName==='review')script='Your profile is saved. Tap the link to review your photo permission and continue to plans.';
+      else if(stageName==='payment')script='Your profile is saved. Tap the link to choose your coaching plan and finish checkout.';
+      else if(seen)script=await onboardingNudge(caption,hip,direct);
       else {
         let opener=hip?'Let’s freaking gooo!':'Welcome!';
         try{
@@ -317,7 +305,7 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
     if(invite.data?.paused)return done();
     if(invite.data?.token){
       const join='https://coachlineai.github.io/join.html?coach='+encodeURIComponent(invite.data.slug)+'#direct='+invite.data.token;
-      try{await sendWelcome(gateway.creator_id,gateway.published_style,join,true);}catch{return new Response(null,{status:503});}
+      try{await sendSetupLink(gateway.creator_id,gateway.published_style,join,'age');}catch{return new Response(null,{status:503});}
       return done();
     }
   }
@@ -372,7 +360,8 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
     if(row.data.coaching_paused)return done();
     // Coalesce greetings while composing the first link. After delivery, even a new
     // "hey" gets a reminder. Same-handle retries are still deduplicated by the gate.
-    const priorGreetingLink=greeting && intake.stage==='onboarding' && await read(db.rpc('onboarding_link_seen',{owner_id:pilot.creator_id,sender,stage_name:'onboarding'}));
+    const reminderStage=intake.stage==='onboarding'?'onboarding':row.data.photo_consent_at?'payment':'review';
+    const priorGreetingLink=greeting && await read(db.rpc('onboarding_link_seen',{owner_id:pilot.creator_id,sender,stage_name:reminderStage}));
     if(greeting && !priorGreetingLink){
       const claim=await db.rpc('claim_setup_greeting',{owner_id:pilot.creator_id,client:row.data.client_key,inbound_handle:m.message_handle,stage:intake.stage});
       if(claim.error)return new Response(null,{status:503});
@@ -441,13 +430,8 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
     const setup = intake.stage==='onboarding';
     const review=!setup && !row.data.photo_consent_at;
     const link = 'https://coachlineai.github.io/' + (setup?'onboarding/#':review?'onboarding/#review=':'plans.html#intake=') + intake.invite+(review?'&next=plans':'');
-    const intent=!media && completionText(caption)?'completion':greeting?'greeting':/\b(price|pricing|cost|pay|plans?)\b/i.test(caption)?'pricing':/\blink\b/i.test(caption)?'link':'setup';
     try {
-      if(setup)await sendWelcome(pilot.creator_id,pilot.published_style,link,false);
-      else {
-        const message=review?'Your profile is saved. Please review your progress photo permission before choosing a plan.':await setupReply(intake.stage,intent,Boolean(intake.first));
-        await sendCoachMessages(sender,pilot.phone_line,message+'\n\n'+link+'\n\nI’ll text you here when your plan is ready.','');
-      }
+      await sendSetupLink(pilot.creator_id,pilot.published_style,link,setup?'onboarding':review?'review':'payment');
     } catch {
       await db.from('coach_setup_replies').update({claimed_at:'1970-01-01T00:00:00Z'}).eq('creator_id',pilot.creator_id).eq('handle',m.message_handle);
       return new Response(null,{status:503});
