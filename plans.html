@@ -16,8 +16,13 @@ details{margin-top:12px;color:#625a6b;font-size:.9rem}summary{cursor:pointer;pad
 footer{margin-top:16px;padding:12px clamp(18px,5vw,40px) max(18px,env(safe-area-inset-bottom));background:#fff;border-top:1px solid #ebe8ef;position:sticky;bottom:0;text-align:center}
 button{font:inherit;cursor:pointer}#pay{width:100%;padding:14px 10px;border:0;background:#211d29;color:#fff;font-weight:680;border-radius:40px}#pay:disabled{background:#e3e0e9;color:#625a6b;cursor:default}footer p{color:#625a6b;font-size:.84rem;margin:8px 0 0}#notice{margin:10px 0;color:#4c4260}#notice:empty{display:none}a{color:#503cab}button:focus-visible,summary:focus-visible,input:focus-visible{outline:3px solid #8372db;outline-offset:2px}
 @media(max-width:640px){body{background:white}main{margin:0;border:0;border-radius:0;overflow:visible}}
+#loading{min-height:100vh;min-height:100svh;display:grid;place-items:center}
+#loading::before{content:"";width:28px;height:28px;border:3px solid #e4e0ed;border-top-color:#6049bb;border-radius:50%;animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(1turn)}}
+@media(prefers-reduced-motion:reduce){#loading::before{animation:none}}
+[hidden]{display:none!important}
 </style></head>
-<body><main><header><div><h1>Choose your plan</h1><p>Meal scans, workouts and AI coaching in Messages.</p></div><img src="./assets/scan-coaching.webp" width="60" height="60" alt=""></header>
+<body><div id="loading" role="status" aria-label="Loading coaching plans"></div><noscript><style>#loading{display:none}</style><p>Enable JavaScript to open your coaching plans.</p></noscript><main hidden><header><div><h1>Choose your plan</h1><p>Meal scans, workouts and AI coaching in Messages.</p></div><img src="./assets/scan-coaching.webp" width="60" height="60" alt=""></header>
 <section class="body"><fieldset aria-label="Coaching plans" id="plans"></fieldset><details><summary>What both plans include</summary><p>Track calories with meal photos, get workout guidance and message your AI coach. Unlimited AI calls are excluded.</p></details><label id="optin" hidden><input type="checkbox" id="agree"> I agree to AI coaching using my questionnaire, messages and any voice notes, photos or workout screenshots I share. Google Gemini transcribes my voice notes. On iMessage, my coach can reply in their AI voice. ElevenLabs turns the reply into audio. My trainer can see my transcripts, messages, plans and uploads. I can text COACH OFF anytime.</label><p id="notice" role="status"></p><a id="messages" href="sms:+16177106179" hidden>Return to Messages</a> <a id="retry" href="" hidden>Reload prices</a></section>
 <footer><p id="terms" aria-live="polite" style="margin:0 0 10px"></p><button id="pay" disabled>Continue to payment</button></footer></main>
-<script type="module" src="./plans.js?v=a5b7b3aa148f"></script></body></html>
+<script type="module" src="./plans.js?v=83345a0d0be2"></script></body></html>

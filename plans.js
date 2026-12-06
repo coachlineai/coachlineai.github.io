@@ -2,13 +2,15 @@ const params=new URLSearchParams(location.hash.slice(1));
 const plans=document.querySelector('#plans'), pay=document.querySelector('#pay'), note=document.querySelector('#notice');
 const legacy=params.has('week');
 let ticket=params.get('intake'), offer=params.get('offer');
-if(ticket||offer){
-  sessionStorage.setItem('coachline-checkout-resume',ticket||'');
-  sessionStorage.setItem('coachline-offer-resume',offer||'');
-}else if(!location.hash || params.has('preview')){
-  ticket=sessionStorage.getItem('coachline-checkout-resume');
-  offer=sessionStorage.getItem('coachline-offer-resume');
-}
+try {
+  if(ticket||offer){
+    sessionStorage.setItem('coachline-checkout-resume',ticket||'');
+    sessionStorage.setItem('coachline-offer-resume',offer||'');
+  }else if(!location.hash || params.has('preview')){
+    ticket=sessionStorage.getItem('coachline-checkout-resume');
+    offer=sessionStorage.getItem('coachline-offer-resume');
+  }
+} catch { /* Personal links still work when browser storage is unavailable. */ }
 let needsConsent=false;
 const consent=document.querySelector("#agree");consent.onchange=()=>showTerms();
 let prices, available=false, selected=params.get('plan')==='week'?'week':'year';
@@ -80,7 +82,7 @@ async function load(){
     const result=await billing('prices');
     waitingForVerification=Boolean(result.verificationPending);
     document.querySelector('#retry').hidden=!waitingForVerification;
-    if(result.reviewPhotos){location.replace('./onboarding/#review='+encodeURIComponent(ticket)+'&next=plans');return;}
+    if(result.reviewPhotos){location.replace('./onboarding/#review='+encodeURIComponent(ticket)+'&next=plans');return 'redirecting';}
     const messages=document.querySelector('#messages');
     const hasLine=/^\+[1-9]\d{7,14}$/.test(result.coachPhone);
     if(hasLine)messages.href='sms:'+result.coachPhone;
@@ -116,4 +118,12 @@ pay.onclick=async()=>{
   }
 };
 window.addEventListener('pageshow',event=>{if(event.persisted && available){showTerms();plans.disabled=false;note.textContent='';}});
-load().catch(err=>{note.textContent=err.message;document.querySelector('#retry').hidden=false;pay.disabled=true;});
+load().catch(err=>{
+  note.textContent=err.message;
+  document.querySelector('#retry').hidden=false;
+  pay.disabled=true;
+}).then(state=>{
+  if(state==='redirecting')return;
+  document.querySelector('#loading').hidden=true;
+  document.querySelector('main').hidden=false;
+});
