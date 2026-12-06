@@ -8,7 +8,7 @@ const clip=Buffer.from('T2dnUwACAAAAAAAAAACE2uKDAAAAAHbdcRgBE09wdXNIZWFkAQE4AYC7
 test('voice replies upload a native CAF and verify the served bytes before delivery',async t=>{
   globalThis.Deno={env:{get:()=> 'fixture'}};
   t.after(()=>{delete globalThis.Deno;});
-  let hosted;
+  let hosted, invalidNext=false;
   let consent=true, cancelAfterSpeech=false, corrupt=false, speech=0, uploads=0;
   const db={rpc:async(name,args)=>{
     if(name==='reserve_client_reply_voice'){
@@ -24,6 +24,7 @@ test('voice replies upload a native CAF and verify the served bytes before deliv
       assert.equal(JSON.parse(opts.body).text,'Great work!');
       speech++;
       if(cancelAfterSpeech)consent=false;
+      if(invalidNext){invalidNext=false;return new Response(new Uint8Array(8));}
       return new Response(clip);
     }
     if(String(url)==='https://storage.googleapis.com/upload-fixture/AudioMessage.caf')return new Response(corrupt?hosted.subarray(1):hosted);
@@ -59,10 +60,14 @@ test('voice replies upload a native CAF and verify the served bytes before deliv
   assert.equal(speech,0);
   consent=true;
   assert.equal(await run(),'https://storage.googleapis.com/upload-fixture/AudioMessage.caf');
+  invalidNext=true;
+  const before=speech;
+  assert.equal(await run(),'https://storage.googleapis.com/upload-fixture/AudioMessage.caf');
+  assert.equal(speech,before+2);
   corrupt=true;assert.equal(await run(),null);
   corrupt=false;cancelAfterSpeech=true;
   assert.equal(await run(),null);
-  assert.equal(uploads,2);
+  assert.equal(uploads,3);
 });
 
 test('spoken plans keep every exercise and keep private link destinations out of synthesis',()=>{

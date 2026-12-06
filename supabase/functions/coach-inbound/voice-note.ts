@@ -34,7 +34,18 @@ export async function renderVoiceNote(voice:string,text:string,generate:Generate
     stage='synthesis';
     const opus=await speak(voice,script,'opus_48000_32',language);
     stage='audio validation';
-    const audio=opusCaf(opus);
+    let audio:Uint8Array;
+    try{audio=opusCaf(opus);}
+    catch(formatError){
+      // Regenerate once before any upload or delivery, so a malformed clip
+      // does not send a live conversation into the background retry queue.
+      console.warn('Retrying voice encoding',formatError instanceof Error?formatError.message:'invalid clip');
+      if(await currentVoice()!==voice)return null;
+      stage='retry synthesis';
+      const replacement=await speak(voice,script,'opus_48000_32',language);
+      stage='retry audio validation';
+      audio=opusCaf(replacement);
+    }
     stage='eligibility';
     if(await currentVoice()!==voice)return null;
     stage='upload';
