@@ -7,25 +7,74 @@ const labels={once:'Lifetime',week:'Weekly',year:'Annual'};
 const price=new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'});
 let generation=0;
 let timer,removeMark;
-let query='',status='',sort='recent';
+let query='',status='',sort='recent',view='overview';
 const label=text=>e(String(text??''));
 export function leaveRoster(){generation++;clearInterval(timer);removeMark?.();}
 export async function liveRoster(owner,preview){
   leaveRoster();
   const run=generation;
   const root=document.querySelector('#clients-view');
-  root.innerHTML='<div class="client-heading"><h1 tabindex="-1">Clients</h1><button data-sample>Preview sample clients</button></div><div class="client-box"><div class="roster-tools"><label>Search clients<input type="search" placeholder="Name or last 4 digits"></label><label>Payment status<select data-filter><option value="">All clients</option><option>Sandbox payment</option><option>Paid</option><option>Awaiting payment</option><option>Ended</option></select></label><label>Sort by<select data-sort><option value="recent">Recently joined</option><option value="az">Name A to Z</option><option value="za">Name Z to A</option></select></label></div><div data-results aria-live="polite">Loading clients…</div></div>';
+  root.innerHTML=`
+    <div class="client-heading"><h1 tabindex="-1">Clients <span class="roster-count" data-count hidden></span></h1><button data-sample>Preview sample clients</button></div>
+    <section class="roster-panel">
+      <div class="roster-views" role="group" aria-label="Client information">
+        <button data-view="overview">Overview</button><button data-view="nutrition">Nutrition</button>
+      </div>
+      <div class="roster-tools">
+        <label>Search clients<input type="search" placeholder="Name or last 4 digits"></label>
+        <label>Payment status<select data-filter><option value="">All clients</option><option>Sandbox payment</option><option>Paid</option><option>Awaiting payment</option><option>Ended</option></select></label>
+        <label>Sort by<select data-sort><option value="recent">Recently joined</option><option value="az">Name A to Z</option><option value="za">Name Z to A</option></select></label>
+      </div>
+      <div data-results aria-live="polite">Loading clients…</div>
+    </section>`;
   root.querySelector('[data-sample]').onclick=preview;
   const out=root.querySelector('[data-results]');
   const search=root.querySelector('input'),filter=root.querySelector('[data-filter]'),ordering=root.querySelector('[data-sort]');
   search.value=query;filter.value=status;ordering.value=sort;
   const rows=[];
   const unread=new Set();
+  let loaded=false;
+  const viewButtons=root.querySelectorAll('[data-view]');
+  function selectView(next){
+    view=next;
+    for(const button of viewButtons)button.setAttribute('aria-pressed',String(button.dataset.view===view));
+  }
+  selectView(view);
+  for(const button of viewButtons)button.onclick=()=>{selectView(button.dataset.view);if(loaded)render();};
+  function clientCell(c){
+    const name=c.name||'Client';
+    const initials=name.trim().split(/\s+/).slice(0,2).map(part=>Array.from(part)[0]).join('');
+    return `<th scope="row"><div class="roster-identity"><span class="roster-avatar" aria-hidden="true">${label(initials)}</span><div><button data-feed="${label(c.id)}">${label(name)}</button>${unread.has(c.id)?'<span class="client-unread">New</span>':''}<small>•• ${label(c.digits)} · Joined ${label(new Date(c.joined_at).toLocaleDateString())}</small></div></div></th>`;
+  }
+  const cell=(title,html)=>`<td data-label="${title}">${html}</td>`;
+  function overviewCells(c){
+    const tone=({'Paid':'paid','Awaiting payment':'pending','Sandbox payment':'sandbox'})[c.payment]||'neutral';
+    const plan=c.plan?`<small>${label(labels[c.plan])} · ${label(price.format(c.amount/100))}</small>`:'';
+    const activity=c.report?`${label(c.report.status)}<small>${label(new Date(c.report.reported_at).toLocaleString())}</small>`:'—';
+    const photo=c.photo==='Received'?`<button data-photo="${label(c.id)}">View photo</button>`:label(c.photo||'—');
+    return cell('Coaching goal',label(c.mission||'—')+'<small>'+label(c.goal)+'</small>')+
+      cell('Latest activity',activity)+cell('Payment',`<span class="payment-tag ${tone}">${label(c.payment)}</span>${plan}`)+
+      cell('Before photos',photo)+cell('Onboarding',`<button data-pdf="${label(c.id)}">Open PDF</button>`);
+  }
+  function nutritionCells(c){
+    const eaten=c.energy?.eaten,burned=c.energy?.burned;
+    return cell('Daily target',label(c.energyTarget))+cell('Macros',label(c.macroTarget||'—'))+
+      cell('Food logged',eaten==null?'—':label(eaten)+' kcal')+
+      cell('Active calories',burned==null?'—':label(burned)+' kcal'+(c.energy.estimated?' · estimated':''))+
+      cell('Breakfast photo',c.energy?.breakfast_missing?'Unlogged':'—');
+  }
   function render(){
     const matches=rows.filter(c=>(!status||c.payment===status) && (c.name+' '+c.digits).toLowerCase().includes(query.trim().toLowerCase()));
     if(sort!=='recent')matches.sort((a,b)=>(sort==='az'?1:-1)*String(a.name).localeCompare(String(b.name)));
+    const count=root.querySelector('[data-count]');
+    count.textContent=String(rows.length);count.hidden=false;
     if(!matches.length){out.innerHTML='<p class="client-empty">'+(rows.length?'No clients match your filters.':'Completed client profiles will appear here.')+'</p>';return;}
-    out.innerHTML='<div class="client-table-scroll"><table class="registered-clients"><thead><tr>'+['Client','Mission and goal','Daily nutrition targets','Logged today','Last reported activity','Payment','Before photo','Onboarding summary'].map(t=>'<th scope="col">'+t+'</th>').join('')+'</tr></thead><tbody>'+matches.map(c=>'<tr><th scope="row"><button data-feed="'+label(c.id)+'">'+label(c.name||'Client')+'</button>'+(unread.has(c.id)?'<span class="client-unread">New</span>':'')+'<small>•• '+label(c.digits)+' · Joined '+label(new Date(c.joined_at).toLocaleDateString())+'</small></th><td>'+label(c.mission||'—')+'<small>'+label(c.goal)+'</small></td><td>'+label(c.energyTarget)+'<small>'+label(c.macroTarget)+'</small></td><td>'+label(c.energy?.eaten??'—')+' kcal eaten<small>'+label(c.energy?.burned??'—')+' active kcal burned'+(c.energy?.estimated?' · estimated':'')+'</small>'+(c.energy?.breakfast_missing?'<small>Breakfast photo unlogged</small>':'')+'</td><td>'+label(c.report?.status||'—')+(c.report?'<small>'+label(new Date(c.report.reported_at).toLocaleString())+'</small>':'')+'</td><td>'+label(c.payment)+(c.plan?'<small>'+label(labels[c.plan])+' · '+label(price.format(c.amount/100))+'</small>':'')+'</td><td>'+(c.photo==='Received'?'<button data-photo="'+label(c.id)+'">View photo</button>':label(c.photo))+'</td><td><button data-pdf="'+label(c.id)+'">Open PDF</button></td></tr>').join('')+'</tbody></table></div>';
+    const overview=view==='overview';
+    const columns=overview?['Client','Coaching goal','Latest activity','Payment','Before photos','Onboarding']:
+      ['Client','Daily target','Macros','Food logged','Active calories','Breakfast photo'];
+    out.innerHTML=`<div class="client-table-scroll"><table class="registered-clients"><thead><tr>${columns.map(t=>'<th scope="col">'+t+'</th>').join('')}</tr></thead><tbody>${matches.map(c=>'<tr>'+clientCell(c)+(overview?overviewCells(c):nutritionCells(c))+'</tr>').join('')}</tbody></table></div>
+      <p class="roster-total">${matches.length===rows.length?rows.length:matches.length+' of '+rows.length} ${rows.length===1?'client':'clients'}</p>`;
+
   }
   async function fetchRows(){
     const next=[];
@@ -48,6 +97,7 @@ export async function liveRoster(owner,preview){
     }
     if(run!==generation)return;
     rows.splice(0,rows.length,...next);
+    loaded=true;
     if(!alerts.error){unread.clear();for(const item of alerts.data)unread.add(item.id);}
     render();
   }
