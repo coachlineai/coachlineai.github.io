@@ -49,11 +49,12 @@ export async function liveRoster(owner,preview){
   const cell=(title,html)=>`<td data-label="${title}">${html}</td>`;
   function overviewCells(c){
     const tone=({'Paid':'paid','Awaiting payment':'pending','Sandbox payment':'sandbox'})[c.payment]||'neutral';
+    const statusText=c.payment==='Awaiting payment'?'Pending':c.payment==='Sandbox payment'?'Sandbox':c.payment;
     const plan=c.plan?`<small>${label(labels[c.plan])} · ${label(price.format(c.amount/100))}</small>`:'';
     const activity=c.report?`${label(c.report.status)}<small>${label(new Date(c.report.reported_at).toLocaleString())}</small>`:'—';
     const photo=c.photo==='Received'?`<button data-photo="${label(c.id)}">View photo</button>`:label(c.photo||'—');
     return cell('Coaching goal',label(c.mission||'—')+'<small>'+label(c.goal)+'</small>')+
-      cell('Latest activity',activity)+cell('Payment',`<span class="payment-tag ${tone}">${label(c.payment)}</span>${plan}`)+
+      cell('Latest activity',activity)+cell('Payment',`<span class="payment-tag ${tone}" title="${label(c.payment)}">${label(statusText)}</span>${plan}`)+
       cell('Before photos',photo)+cell('Onboarding',`<button data-pdf="${label(c.id)}">Open PDF</button>`);
   }
   function nutritionCells(c){
