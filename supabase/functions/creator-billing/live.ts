@@ -12,6 +12,8 @@ export async function liveBilling(req:Request,body:any,client?:{creator_id:strin
     const {action}=body;
     const quote=action==='intake-prices', buying=action==='intake-checkout';
     const admin=createClient(url,Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
+    if(buying && (!client || body.consent!==true || body.liveConsent!==true))
+      return json({error:'Confirm coaching consent and live checkout to continue.'},409);
     if(buying && !['week','year'].includes(body.plan))return json({error:'Choose a coaching plan.'},400);
     let creatorId=client?.creator_id || '';
     const clientPhone=client?.phone || null;
@@ -143,6 +145,11 @@ export async function liveBilling(req:Request,body:any,client?:{creator_id:strin
           client_phone:clientPhone, amount_cents:cents
         }, {onConflict:'session_id',ignoreDuplicates:true});
         if (saved.error) throw saved.error;
+        // Tie the checked consent to this session so retries cannot undo a later COACH OFF.
+        const consent = await admin.rpc('record_coaching_consent',{
+          client:client!.client_key,handle:'live-checkout-'+session.id,enabled:true
+        });
+        if(consent.error)throw consent.error;
         return session.url as string;
       }
       const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode('billing:'+client!.client_key));

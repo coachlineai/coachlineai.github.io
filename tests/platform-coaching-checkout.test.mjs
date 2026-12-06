@@ -9,10 +9,11 @@ const source=readFileSync(new URL('../supabase/functions/creator-billing/live.ts
 const mathias='2f6745cc-a8bc-4cfc-a309-6d0a76983574';
 const platform='acct_1UepI00MLlbZWRqc';
 
-async function checkout(creator, plan, returnedAccount=platform) {
-  let fields;
+async function checkout(creator, plan, returnedAccount=platform, consent=true) {
+  let fields, recorded;
   const db={
     auth:{admin:{getUserById:async()=>({data:{user:{email:'creator@example.test'}}})}},
+    rpc(name,args){assert.equal(name,'record_coaching_consent');recorded=args;return {error:null}},
     from(table){return {
       select(){return this},eq(){return this},
       maybeSingle(){return {data:table==='creator_stripe_accounts' && creator!==mathias?{account_id:'acct_creator'}:null}},
@@ -32,8 +33,8 @@ async function checkout(creator, plan, returnedAccount=platform) {
     createClient:()=>db,Response,URLSearchParams,fetch,crypto,TextEncoder,
     Deno:{env:{get:n=>n==='STRIPE_SECRET_KEY'?'sk_live_fixture':'fixture'}}
   });
-  const response=await run(new Request('https://example.test'),{action:'intake-checkout',plan,expectedCents:{once:9999,year:3199,week:799}[plan],creator_id:mathias},{creator_id:creator,phone:'fixture',client_key:'fixture'});
-  return {status:response.status,fields};
+  const response=await run(new Request('https://example.test'),{action:'intake-checkout',consent,liveConsent:true,plan,expectedCents:{once:9999,year:3199,week:799}[plan],creator_id:mathias},{creator_id:creator,phone:'fixture',client_key:'fixture'});
+  return {status:response.status,fields,recorded};
 }
 
 test('Mathias coaching sales stay on the verified platform account',async()=>{
@@ -55,4 +56,15 @@ test('other creators retain destination charges even when the request claims to 
     assert.equal(fields.get(prefix+'[transfer_data][destination]'),'acct_creator');
     assert.equal(fields.get(prefix+'[transfer_data]['+(plan==='once'?'amount':'amount_percent')+']'),cents);
   }
+});
+
+test('live trial checkout persists explicit coaching consent before returning the payment link',async()=>{
+  const accepted=await checkout(mathias,'year');
+  assert.equal(accepted.recorded.client,'fixture');
+  assert.equal(accepted.recorded.enabled,true);
+  assert.equal(accepted.recorded.handle,'live-checkout-cs_live_fixture');
+  const declined=await checkout(mathias,'year',platform,false);
+  assert.equal(declined.status,409);
+  assert.equal(declined.recorded,undefined);
+  assert.equal(declined.fields,undefined);
 });
