@@ -47,9 +47,10 @@ test('saved baseline releases the profile-based meal and workout walkthrough',as
   const today=new Intl.DateTimeFormat('en-US',{weekday:'long',timeZone:'UTC'}).format(new Date());
   assert.ok(deliveries[1].content.startsWith('🍽️ Meal plan · '+today));
   assert.match(deliveries[1].content,/• Breakfast: oats[\s\S]*• Dinner: lentils/);
-  assert.ok(deliveries[3].content.startsWith('💪 Workout plan · '+today));
-  assert.match(deliveries[3].content,/• (?:Easy strength|Rest day)/);
-  assert.equal(deliveries[1].content.match(/Meal plan ·/g).length,1);assert.match(deliveries[4].content,/progress\/#access=test-only/);
+  assert.match(deliveries[2].content,/^Does this meal plan work/);
+  assert.ok(deliveries[4].content.startsWith('💪 Workout plan · '+today));
+  assert.match(deliveries[4].content,/• (?:Easy strength|Rest day)/);
+  assert.equal(deliveries[1].content.match(/Meal plan ·/g).length,1);assert.match(deliveries[5].content,/^Does this workout plan work/);assert.equal(deliveries.length,6);
   assert.equal(stored.at(-1).state,'done');
 });
 

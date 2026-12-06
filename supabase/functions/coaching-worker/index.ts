@@ -98,7 +98,7 @@ async function makePlans(j:any,c:any,style:any){
   for(const [part,week] of [['meal',clarify?'':meal],['workout',workout]]){
     if(!week)continue;
     if(!completeWeek(week,part==='meal'))throw Error('Incomplete weekly calendar');
-    messages.push(say('coach',part==='meal'?'Here’s your meal lineup. Take a look and tell me what fits.':'Your training lineup is ready. I’ll text you each exercise.'));
+    messages.push(say('coach',part==='meal'?'Here’s your meal lineup for today.':'Your training lineup is ready. I’ll text you each exercise.'));
     messages.push(dayPlanMessage(part,week,c,'Does this '+part+' plan work for you, or what would you change?'));
   }
   if(!messages.length)throw Error('Incomplete plans');
@@ -110,7 +110,7 @@ async function dailyPlan(j:any,c:any,style:any):Promise<Message[]>{
   const slots=prefs.slots?.length?prefs.slots:['Breakfast','Lunch','Snack','Dinner'];
   const entries=meal?schema(Object.fromEntries(slots.map((slot:string)=>[slot,textField]))):{type:'ARRAY',items:textField};
   const result=await generate([{text:JSON.stringify({onboarding:modelProfile(c),preferences:prefs,change:j.input.note,previous:await currentPlans(db,c.client_key)})}],
-    trainerInstructions(style,c.sex)+' Build a week from saved onboarding, equipment, goals, schedule, limitations, and change requests. Each meal slot contains one concise concrete food suggestion including a practical portion. Exclude all saved and newly reported allergens and derivatives. Apply diet preferences only when requested. Respect dashboardTargets and avoid extreme restriction. For workouts give one exercise per item, with sets and reps or minutes, and rest as appropriate. For a rest day give one rest entry. Keep days concise. In intro speak conversationally in the trainer’s style; for a revision explain the requested change briefly. No lists, links or dashboard mention in the intro.',
+    trainerInstructions(style,c.sex)+' Build a week from saved onboarding, equipment, goals, schedule, limitations, and change requests. Each meal slot contains one concise concrete food suggestion including a practical portion. Exclude all saved and newly reported allergens and derivatives. Apply diet preferences only when requested. Respect dashboardTargets and avoid extreme restriction. For workouts give one exercise per item, with sets and reps or minutes, and rest as appropriate. For a rest day give one rest entry. Keep days concise. In intro speak conversationally in the trainer’s style; for a revision explain the requested change briefly. Leave the list, approval question, links and dashboard mention out of the spoken intro.',
     schema({intro:textField,week:schema(Object.fromEntries(weekdays.map(day=>[day,entries])))}),true);
   const plan=weekdays.map(day=>{
     const entry=result.week?.[day];
@@ -121,9 +121,9 @@ async function dailyPlan(j:any,c:any,style:any):Promise<Message[]>{
   const approvalPrompt=meal && !prefs.resumeActive
     ? 'Does this meal plan work for you before we build your workout plan? Tell me what you’d change.'
     : 'Does this '+part+' plan work for you, or would you like to change something?';
-  const reply:Message[]=[say('coach',result.intro||'Here’s your plan for the week.'),dayPlanMessage(part,plan,c,approvalPrompt)];
-  if(j.input.directions)reply.push({kind:'coach',body:j.input.directions,linkOnly:true});
-  return reply;
+  const list=dayPlanMessage(part,plan,c,approvalPrompt);
+  if(j.input.directions)list.displayText+='\n\n'+j.input.directions;
+  return [say('coach',result.intro||'Here’s your plan for today.'),list];
 }
 
 async function messages(j:any,c:any,style:any){
@@ -131,7 +131,7 @@ async function messages(j:any,c:any,style:any){
     const saved=[...(c.food_allergies||[]),c.other_food_allergy].filter(Boolean).join(', ');
     return [say('coach',(saved?'Your onboarding lists '+saved+'. Is that still accurate?':'Before we build your meals, do you have any food allergies?')+' Tell me about any changes, dietary preferences, or meals you usually skip.')];
   }
-  if(j.input?.dailyList)return [say('coach',j.input.message),{kind:'coach',body:j.input.dailyList,textOnly:true}];
+  if(j.input?.dailyList)return [say('coach',j.input.message),{kind:'coach',body:j.input.dailyList,textOnly:true,approvalPrompt:'Does this session work for you, or would you like a change?'}];
   if(j.input?.planPart)return dailyPlan(j,c,style);
   if(j.input?.receipt)return [say('coach',hipGreeting(style)?'Let’s freaking go! That meal is logged.':'Nice work checking in. Your meal is logged.'),{kind:'coach',body:j.input.receipt,textOnly:true}];
   const history=()=>read(db.from('coach_phone_turns').select('question,answer').eq('creator_id',c.creator_id).eq('client_phone',c.phone)
@@ -276,8 +276,8 @@ async function process(j:any){
       const session=moved[0]?.body||line;
       if(trainingPlan){
         if(!session || (j.job_key.startsWith('training-time:') && /^rest\b/i.test(session))){await finish();return;}
-        j.input.message='Here’s your training for '+clock!.weekday+'. Check the list below and tell me how it looks.';
-        j.input.dailyList=writtenDay('workout',clock!.weekday,session)+'\n\nDoes this session work for you, or would you like a change?';
+        j.input.message='Here’s your training for '+clock!.weekday+'. I’ll send the exercises below.';
+        j.input.dailyList=writtenDay('workout',clock!.weekday,session);
       }else if(workout){
         if(!session||/^rest\b/i.test(session)){await finish();return;}
         const missing=[];
@@ -345,12 +345,26 @@ async function process(j:any){
       if(!batch.length)batch.push(say('dashboard','View your dashboard'));
       else if(!batch.at(-1)?.linkOnly && !j.input?.goalMilestone && !j.input?.reportedWin)batch[batch.length-1].withDashboard=true;
     }
-    // Attach one private dashboard per coaching batch, including the first photo request.
-    if(!j.messages && j.kind!=='creator_message' && !j.input?.linkOnly){
-      const last=batch.filter(message=>!message.saveOnly && !message.linkOnly && !message.hostedMedia).at(-1);
-      if(last && last.kind!=='dashboard')last.withDashboard=true;
-    }
-    if(!j.messages){
+    // Expand the unsent suffix before delivery so a retry can resume at the question.
+    const remaining=batch.slice(j.cursor_index);
+    if(remaining.some(item=>item.approvalPrompt)){
+      const next:Message[]=[];
+      for(const item of remaining){
+        if(item.linkOnly && (item.body.startsWith('https://coachlineai.github.io/progress/') || item.body===j.input.directions))continue;
+        const {approvalPrompt,...message}=item;
+        if(approvalPrompt && j.messages && message.displayText && j.input.directions && !message.displayText.includes(j.input.directions)){
+          message.displayText+='\n\n'+j.input.directions;
+        }
+        next.push({...message,withDashboard:false,linksPrepared:true});
+        if(approvalPrompt)next.push({kind:'coach',body:approvalPrompt,textOnly:true});
+      }
+      batch=[...batch.slice(0,j.cursor_index),...next];
+      await update({messages:batch});
+    }else if(!j.messages){
+      if(j.kind!=='creator_message' && !j.input?.linkOnly){
+        const last=batch.filter(message=>!message.saveOnly && !message.linkOnly && !message.hostedMedia).at(-1);
+        if(last && last.kind!=='dashboard')last.withDashboard=true;
+      }
       const last=batch.filter(message=>!message.linkOnly && !message.saveOnly).at(-1);
       if(last?.textOnly && last.withDashboard){
         last.withDashboard=false;
@@ -379,11 +393,6 @@ async function process(j:any){
       if(batch[i].kind==='meal')content='🍽️ Meal plan\n\n'+content;
       if(batch[i].kind==='workout')content='💪 Workout plan\n\n'+content;
       if(batch[i].displayText)content=batch[i].displayText;
-      if(batch[i].approvalPrompt){
-        if(!batch[i].displayText)content=content.replace(/^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\n([^\n]+(?:\n(?!\n)[^\n]+)*)/gm,
-          (_match,day,items)=>day+'\n'+items.split('\n').map((item:string)=>'• '+item).join('\n'));
-        content+='\n\n'+batch[i].approvalPrompt;
-      }
       const speech=!batch[i].textOnly && !['workout','meal'].includes(batch[i].kind) && !batch[i].hostedMedia && !j.input?.manual && !batch[i].linkOnly && c.voice_imessage && batch[i].kind!=='dashboard' ? spokenReply(content,Infinity) : null;
       const voiceTurn=j.input?.voiceTurn;
       const eventKey=voiceTurn?'chat:'+voiceTurn:'job:'+j.id+':'+i;

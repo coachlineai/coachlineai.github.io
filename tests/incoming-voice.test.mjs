@@ -34,7 +34,7 @@ const source=readFileSync(new URL('../supabase/functions/coach-inbound/index.ts'
 const script=stripTypeScriptTypes(readFileSync(new URL('../supabase/functions/_shared/wait-notice.ts',import.meta.url),'utf8').replaceAll('export ','')+'\n'+source.replace(/^import .*;$/gm,''));
 const question='How many sets of squats should I do today?';
 const sender='+12025550104',line='+12025550105',reply='Start with the two sets on your plan.';
-async function incoming({words=question,content='',lang='en',localized='',eligible=true,consent=true,age=30,paused=false,voice=false,brokenAudio=false,sendStatus=200,linkStatus=200,answer=reply,duplicate=false,baseline=false,goal='Maintain',attached=clip,menu=false,lastAnswer='',food=false,style={},sex='Male',slowVoice=false,addCheckin=true,dailyLists=[]}={}){
+async function incoming({words=question,content='',lang='en',localized='',eligible=true,consent=true,age=30,paused=false,voice=false,brokenAudio=false,sendStatus=200,linkStatus=200,answer=reply,duplicate=false,baseline=false,goal='Maintain',attached=clip,menu=false,lastAnswer='',food=false,style={},sex='Male',slowVoice=false,addCheckin=true,dailyLists=[],declineContent=''}={}){
   const updates=[],sent=[],captures=[],history=[],writes=[];
   const profile={client_key:'client',creator_id:'owner',birth_date:(2026-age)+'-01-01',coaching_paused:paused,
     voice_imessage:true,coaching_processing_consent_at:consent?'yes':null,photo_consent_at:(baseline||menu)?'yes':null,photo_consent_version:(baseline||menu)?'progress-photos-v2':null,photo_saved_at:menu?'yes':null,coaching_goal:goal,sex,routine_zone:menu?'UTC':null};
@@ -73,7 +73,7 @@ async function incoming({words=question,content='',lang='en',localized='',eligib
       if(slowVoice)fireNotice();
       assert.equal(id,'trainer-voice');speech=text;return brokenAudio?null:'https://example.org/AudioMessage.caf';
     },
-    fetch:async(_url,options)=>{sent.push(JSON.parse(options.body));return Response.json({message_handle:'sent'},{status:sent.length===2?linkStatus:sendStatus})}
+    fetch:async(_url,options)=>{sent.push(JSON.parse(options.body));return Response.json({message_handle:'sent'},{status:declineContent && sent.at(-1).content===declineContent?429:sent.length===2?linkStatus:sendStatus})}
   });
   vm.runInContext(script,ctx);
   if(food)vm.runInContext("loadPhoto=async()=>({inlineData:{mimeType:'image/jpeg',data:'YWJj'}})",ctx);
@@ -245,10 +245,21 @@ for(const [lang,words,localized] of [['es','¿Puedo caminar hoy?','Sí, puedes c
   });
 }
 
-test('a conversational workout suggestion delivers the spoken intro then the requested day in one text',async()=>{
+test('a conversational workout suggestion delivers the spoken intro then the written day and the review question in separate bubbles',async()=>{
  const {sent}=await incoming({voice:true,content:'What am I doing today?',attached:'',answer:'Here’s your session.',dailyLists:[
   {title:'Sunday workout',items:['Rows — 3 × 10','Walk — 10 minutes'],approval:'How does that look?'}]});
  assert.ok(sent[0].media_url);
- assert.equal(sent[1].content,'Sunday workout\n\n• Rows — 3 × 10\n• Walk — 10 minutes\n\nHow does that look?');
- assert.match(sent[2].content,/progress/);
+ assert.equal(sent[1].content,'Sunday workout\n\n• Rows — 3 × 10\n• Walk — 10 minutes');
+ assert.equal(sent[2].content,'How does that look?');assert.equal(sent.length,3);
+});
+
+
+test('a declined plan question queues only its own text bubble',async()=>{
+  const approval='Want to swap any of those meals?';
+  const {writes,sent}=await incoming({voice:true,content:'Show me my meals.',attached:'',answer:'Here’s today’s lineup.',declineContent:approval,
+    dailyLists:[{title:'Meals today',items:['Lunch — rice and beans'],approval}]});
+  assert.equal(sent.length,3);
+  const pending=writes.find(([table])=>table==='coaching_jobs')?.[1];
+  assert.equal(pending.state,'queued');
+  assert.deepEqual(JSON.parse(JSON.stringify(pending.messages)),[{kind:'coach',body:approval,textOnly:true}]);
 });

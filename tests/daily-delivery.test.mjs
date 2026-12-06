@@ -8,7 +8,7 @@ import {spokenReply,voiceLinks} from '../supabase/functions/_shared/reply-speech
 const source = ['../_shared/wait-notice.ts','../_shared/personality.ts','cycle.ts','trainer.ts','index.ts'].map(name =>
   readFileSync(new URL('../supabase/functions/coaching-worker/'+name,import.meta.url),'utf8')
     .replace(/^import .*;$/gm,'').replaceAll('export ','')).join('\n');
-async function check(slot,{logs=[],override=null,followup=false,date='2026-11-30',reminders=true,voiceSlot=false,brokenAudio=false,mediaPayloads=[],linkStatus=200,resume=null,steps=[],creatorJob=null,allowed=true,generated=null,slow=false}={}) {
+async function check(slot,{logs=[],override=null,followup=false,date='2026-11-30',reminders=true,voiceSlot=false,brokenAudio=false,mediaPayloads=[],questionStatus=200,resume=null,steps=[],creatorJob=null,allowed=true,generated=null,slow=false}={}) {
   const sent=[], updates=[];let timer;
   const client={client_key:'client',creator_id:'trainer',phone:'fixture',completed_at:'2026-11-01',
     voice_imessage:voiceSlot,coaching_processing_consent_at:'yes',photo_consent_at:'yes',photo_saved_at:'yes',routine_reminders:reminders,birth_date:'1990-01-01'};
@@ -23,7 +23,7 @@ async function check(slot,{logs=[],override=null,followup=false,date='2026-11-30
   },prepareVoiceNote:async(_db,client,owner,voice,words)=>{
     if(slow)timer?.();assert.equal(voice,'creator-voice');assert.ok(words.trim());return brokenAudio?null:'https://example.invalid/AudioMessage.caf';
   },Buffer,URL,Response,AbortSignal,console,createClient:()=>db,
-    Deno:{env:{get:()=>undefined},serve(){}},fetch:async(url,opt)=>{mediaPayloads.push(JSON.parse(opt.body));sent.push(JSON.parse(opt.body).content);return Response.json({message_handle:'fixture'},{status:JSON.parse(opt.body).content==='https://example.org/progress'?linkStatus:200});}});
+    Deno:{env:{get:()=>undefined},serve(){}},fetch:async(url,opt)=>{mediaPayloads.push(JSON.parse(opt.body));sent.push(JSON.parse(opt.body).content);return Response.json({message_handle:'fixture'},{status:JSON.parse(opt.body).content?.startsWith('Does this session work')?questionStatus:200});}});
   vm.runInContext(stripTypeScriptTypes(source),context);
   vm.runInContext(`canSend=async()=>true; progressLink=async()=>'https://example.org/progress';
     routineClock=()=>({day:'2026-11-30',weekday:'Monday',meal:'Dinner'});
@@ -31,8 +31,8 @@ async function check(slot,{logs=[],override=null,followup=false,date='2026-11-30
   if(generated)context.generate=async()=>generated;
   await context.process(creatorJob||{id:1,job_key:'routine',kind:'reply',cursor_index:resume?2:0,messages:resume,attempts:0,client_id:'client',
     input:{routine:slot,day:date,followup,expires:new Date(Date.now()+60000).toISOString()}});
-  assert.equal(updates.at(-1).state,!allowed?'skipped':brokenAudio || linkStatus===429?'queued':'done');
-  if(linkStatus===429)return updates.find(update=>update.messages?.some(x=>x.linkOnly)).messages;
+  assert.equal(updates.at(-1).state,!allowed?'skipped':brokenAudio || questionStatus===429?'queued':'done');
+  if(questionStatus===429)return updates.find(update=>update.messages?.some(x=>x.body.startsWith('Does this session work'))).messages;
   return sent;
 }
 
@@ -52,10 +52,10 @@ test('dinner follow-up uses the client menu, and stops after logged nutrition or
   assert.deepEqual(await check('Dinner',{date:'2026-11-29'}),[]);
 });
 
-test('an eligible scheduled coaching note is delivered as native audio followed by its dashboard URL',async()=>{
+test('an eligible scheduled coaching note is delivered as a voice intro, checklist and separate question',async()=>{
   const mediaPayloads=[];
   const sent=await check('Training plan',{voiceSlot:true,mediaPayloads});
-  assert.equal(sent.length,3);assert.equal(sent[0],undefined);assert.match(sent[1],/Workout plan · Monday[\s\S]*• Rows, 3 sets/);assert.equal(sent[2],'https://example.org/progress');
+  assert.equal(sent.length,3);assert.equal(sent[0],undefined);assert.match(sent[1],/Workout plan · Monday[\s\S]*• Rows, 3 sets/);assert.doesNotMatch(sent[1],/\?/);assert.equal(sent[2],'Does this session work for you, or would you like a change?');
   assert.equal(mediaPayloads[1].media_url,undefined);
   assert.equal(mediaPayloads[0].media_url,'https://example.invalid/AudioMessage.caf');
 });
@@ -64,12 +64,12 @@ test('a scheduled voice reply is retried as audio when its recording is unavaila
   assert.deepEqual(await check('Training plan',{voiceSlot:true,brokenAudio:true}),[]);
 });
 
-test('retrying a rejected scheduled link starts after the accepted native note',async()=>{
+test('retrying a declined review question sends only that question',async()=>{
   const steps=[];
-  const saved=await check('Training plan',{voiceSlot:true,linkStatus:429,steps});
+  const saved=await check('Training plan',{voiceSlot:true,questionStatus:429,steps});
   assert.deepEqual(steps,[0,1]);
   const mediaPayloads=[];
-  assert.deepEqual(await check('Training plan',{voiceSlot:true,resume:saved,mediaPayloads}),['https://example.org/progress']);
+  assert.deepEqual(await check('Training plan',{voiceSlot:true,resume:saved,mediaPayloads}),['Does this session work for you, or would you like a change?']);
   assert.equal(mediaPayloads[0].media_url,undefined);
 });
 
@@ -123,18 +123,20 @@ for(const attachment of [null,'product.jpg','demo.mp4']){
   });
 }
 
-for(const part of ['meal','workout']){
- test(part+' sends audio, the local day ending with approval, then standalone links',async()=>{
+for(const part of ['meal','workout'])for(const revision of [false,true]){
+ test((revision?'revised ':'new ')+part+' sends the voice intro, written local day and approval question in three messages',async()=>{
    const body=part==='meal'?'Breakfast: oats | Lunch: beans | Snack: apple | Dinner: rice':'Rows 3×10 | Squats 3×8';
    const days=['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
    const week=Object.fromEntries(days.map(d=>[d,part==='meal'?Object.fromEntries(body.split(' | ').map(item=>item.split(': '))):body.split(' | ')]));
-   const job={id:1,job_key:'daily:sample',kind:'reply',input:{planPart:part,directions:part==='workout'?'https://example.org/gym':''},cursor_index:0,attempts:0};
+   const job={id:1,job_key:'daily:sample',kind:'reply',input:{planPart:part,revision,directions:part==='workout'?'https://example.org/gym':''},cursor_index:0,attempts:0};
    const payloads=[];
    await check('',{voiceSlot:true,creatorJob:job,generated:{week,intro:'Rows are in the plan.'},mediaPayloads:payloads});
    assert.ok(payloads[0].media_url);assert.equal(payloads[0].content,undefined);
    assert.match(payloads[1].content,/Monday\n\n• .+\n• /);assert.doesNotMatch(payloads[1].content,/Tuesday|Sunday/);
-   assert.match(payloads[1].content,part==='meal'?/before we build your workout plan\? Tell me what you’d change\.$/:/workout plan work for you.*\?$/);
-   assert.deepEqual(payloads.slice(2).map(p=>p.content),[...(part==='workout'?['https://example.org/gym']:[]),'https://example.org/progress']);
+   assert.equal(payloads.length,3);assert.doesNotMatch(payloads[1].content,/Does this/);
+   assert.match(payloads[2].content,part==='meal'?/before we build your workout plan\? Tell me what you’d change\.$/:/workout plan work for you.*\?$/);
+   assert.doesNotMatch(payloads[2].content,/https?:|•/);
+   if(part==='workout')assert.match(payloads[1].content,/https:\/\/example.org\/gym/);
  });
 }
 
