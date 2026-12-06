@@ -30,6 +30,8 @@ export async function liveRoster(owner,preview){
   root.querySelector('[data-sample]').onclick=preview;
   const out=root.querySelector('[data-results]');
   const search=root.querySelector('input'),filter=root.querySelector('[data-filter]'),ordering=root.querySelector('[data-sort]');
+  const [,destination,clientId]=location.hash.split('/');
+  if(clientId){query='';status='';view='overview';}
   search.value=query;filter.value=status;ordering.value=sort;
   const rows=[];
   const unread=new Set();
@@ -153,4 +155,9 @@ export async function liveRoster(owner,preview){
       dialog.addEventListener('close',()=>{URL.revokeObjectURL(url);panel.replaceChildren();},{once:true});
     }catch{loading.textContent='Couldn’t open this file. Close this window and try again.';}
   };
+  if(clientId && !root.hidden && !document.querySelector('dialog[open]')){
+    const row=rows.find(r=>r.id===clientId);
+    if(row && destination==='reports')await openCoachingFeed(row);
+    if(row && destination==='onboarding')out.querySelector('[data-pdf="'+CSS.escape(clientId)+'"]')?.click();
+  }
 }

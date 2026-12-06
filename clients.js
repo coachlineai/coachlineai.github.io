@@ -1,4 +1,4 @@
-import {liveRoster,leaveRoster} from './client-roster.js?v=onboarding-report-1';
+import {liveRoster,leaveRoster} from './client-roster.js?v=workspace-3';
 import { escapeHtml as e } from './profile-render.js';
 
 const periods = ['Morning','Afternoon','Evening'];
@@ -98,6 +98,7 @@ function editItem(c, kind, index) {
 }
 export function showClients(owner){
   if(owner!==currentOwner){sample=false;clients=[];currentOwner=owner;}
+  if(/^#clients\/(onboarding|reports)\//.test(location.hash))sample=false;
   if(!sample){liveRoster(owner,()=>{leaveRoster();sample=true;clients=structuredClone(fixtures);roster();});return;}
 
   const id=location.hash.split('/')[1];

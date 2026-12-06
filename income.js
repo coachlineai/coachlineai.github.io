@@ -33,7 +33,7 @@ const payouts = [
   {id:'current', date:'2026-11-23', status:'On the way'},
   {id:'previous', date:'2026-11-12', status:'Deposited'}
 ];
-const paymentStates = ['Paid','Pending','Failed','Refunded','Partially refunded'];
+const paymentStates = ['Free trial','Trial ended','Paid','Pending','Failed','Refunded','Partially refunded'];
 const payoutStates = ['Scheduled','On the way','Deposited','Failed','Canceled'];
 const badge = state => '<span class="badge badge-' +
   (state === 'On the way' ? 'transit' : state.toLowerCase()) + '">' + esc(state) + '</span>';
@@ -46,7 +46,8 @@ export function initIncome() {
   let connection = 'Checking Stripe connection…';
   let sample = false;
   let tab = 'payments';
-  const payments = () => sample ? samplePayments : live.payments || [];
+  const trials=()=>sample?[]:(live.trials||[]).map(t=>({...t,trial:true,date:t.start.slice(0,10),type:t.plan==='year'?'Annual trial':'Free trial',status:t.active?'Free trial':'Trial ended',paid:0,refunded:0,earnings:0}));
+  const payments = () => sample ? samplePayments : [...(live.payments||[]),...trials()].sort((a,b)=>b.date.localeCompare(a.date));
   const transfers = () => sample ? payouts : live.payouts || [];
   const included = id => payments().filter(row => row.payout === id);
 
@@ -79,6 +80,7 @@ export function initIncome() {
   }
 
   function paymentDetail(row) {
+    if(row.trial)return openDetail('Free trial · '+clientName(row.client),[['Plan',row.type],['Trial started',dateLabel(row.date)],['Trial ends',new Date(row.end).toLocaleString()],['Collected at signup',money(0)],['Plan price',money(row.price)],['Status',row.status]]);
     if (!sample) return openDetail('Stripe payment', [['Client',clientName(row.client)],['Date',dateLabel(row.date)],['Captured',money(row.paid)],['Refunded',money(row.refunded)],['Creator earnings',money(row.earnings)]]);
     const payout = transfers().find(item => item.id === row.payout);
     const entries = [
@@ -93,6 +95,9 @@ export function initIncome() {
   }
 
   function overview() {
+    const activeTrials=trials().filter(t=>t.active).length;
+    $('trial-summary').hidden=sample||!activeTrials;
+    $('trial-summary').textContent=activeTrials+' active free '+(activeTrials===1?'trial':'trials')+' · $0.00 collected at trial signup';
     $('income-total').textContent = sample ? money(sum(payments())) : live.state === 'error' ? '—' : money(live.total || 0);
     const cards = [
       ['Current payout','current','No payout on the way'],
@@ -146,9 +151,9 @@ export function initIncome() {
       (!query || (clientName(row.client) + ' ' + row.client.digits).toLowerCase().includes(query)));
     const host = $('activity-list');
     if (!results.length) {
-      const heading = status || query ? 'No matching results' : isPayments ? 'No client payments yet' : 'No payouts yet';
+      const heading = status || query ? 'No matching results' : isPayments ? 'No client billing activity yet' : 'No payouts yet';
       host.innerHTML = '<div class="income-empty"><strong>' + heading + '</strong><p>' +
-        (status || query ? 'Try another search or status.' : isPayments ? 'Your clients’ first payments and weekly renewals will appear here.' :
+        (status || query ? 'Try another search or status.' : isPayments ? 'Free trials, payments and renewals will appear here.' :
           'Transfers to your bank will appear here.') + '</p></div>';
       return;
     }
@@ -209,12 +214,24 @@ export function initIncome() {
     if (button) payoutDetail(transfers().find(item => item.id === button.dataset.payout));
   };
   document.querySelectorAll('[data-activity]').forEach(button => button.onclick = () => selectTab(button.dataset.activity));
+  function applyRoute(){
+    const [route,client,digits,kind,when]=location.hash.split('/');
+    if(route!=='#income'||(!client&&!digits))return;
+    if(sample){sample=false;$('income-sample').textContent='Preview sample data';$('income-sample').setAttribute('aria-pressed','false');$('income-status').textContent=connection;overview();}
+    selectTab('payments');
+    const stamp=when?Date.parse(when.replace(/%3a/gi,':')):null;
+    const match=payments().find(r=>r.client_id===client && (kind==='trial'?r.trial:!r.trial) && (stamp===null||Date.parse(r.at||r.start)===stamp));
+    $('client-search').value=match?.client?.digits||digits||'';
+    activity();
+    if(match&&!document.querySelector('dialog[open]'))paymentDetail(match);
+  }
+  window.addEventListener('income-route',applyRoute);
   $('client-search').oninput = activity;
   $('activity-filter').onchange = activity;
   overview();
   selectTab(tab);
   return (data,status) => {
-    live=data;connection=status;
+    live=data;connection=status;window.dispatchEvent(new CustomEvent('creator-billing-updated',{detail:data}));
     const home=document.querySelector('.metrics [data-open="Income"]');
     const platform=data.platformSales===true;
     $('income-metric-label').textContent=platform?'Client payments':'Earnings';
@@ -222,6 +239,6 @@ export function initIncome() {
     home.querySelector('strong').textContent=data.state==='error' ? '—' : money(platform?receipts:data.total || 0);
     home.querySelector('small').textContent=status;
 
-    if (!sample) { $('income-status').textContent=status;overview();activity(); }
+    if (!sample) { $('income-status').textContent=status;overview();activity();if(location.hash.startsWith('#income/'))applyRoute(); }
   };
 }

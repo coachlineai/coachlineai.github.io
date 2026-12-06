@@ -6,17 +6,17 @@ import {renderClientTest} from './client-test.js?v=draftqr1';
 import {db,requireUser,accountPage,publicLink,protectRestoredPage} from './supabase-client.js';
 import { initCoach } from './coach.js?v=call-settings-2';
 import {initBilling} from './billing.js?v=recurring-plans';
-import { initIncome } from './income.js?v=receipts1';
-import { showClients } from './clients.js?v=onboarding-report-1';
+import { initIncome } from './income.js?v=workspace-3';
+import { showClients } from './clients.js?v=workspace-3';
 const $=s=>document.querySelector(s);let user,page,profile;
 function node(tag,text){const n=document.createElement(tag);n.textContent=text;return n;}
-import {openHub} from './creator-hub.js?v=client-chats-2';
+import {openHub} from './creator-hub.js?v=workspace-3';
 function routeDashboard() {
   if (!profile) return;
   const route = location.hash.split('/')[0].slice(1);
-  const section = route === 'inbox' ? 'client-chats' : route;
+  const section = route === 'broadcasts' ? 'chat' : route === 'inbox' ? 'client-chats' : route;
   const view = ['clients','income','coach','chat','client-chats','notifications','settings'].includes(section) ? section : 'home';
-  const title = view === 'client-chats' ? 'Client Chats' : view === 'chat' ? 'Coach Chat' : view === 'settings' ? 'Profile settings' : view === 'coach' ? 'AI Coach' : view[0].toUpperCase() + view.slice(1);
+  const title = view === 'client-chats' ? 'Client Chats' : view === 'chat' ? 'Broadcasts' : view === 'settings' ? 'Profile settings' : view === 'coach' ? 'AI Coach' : view[0].toUpperCase() + view.slice(1);
   for (const id of ['home','income','clients','coach','chat','client-chats','notifications','settings']) {
     $('#' + id + '-view').hidden = id !== view;
   }
@@ -31,10 +31,10 @@ function routeDashboard() {
   document.body.classList.remove('menu-open');
   $('#menu').setAttribute('aria-expanded', 'false');
   window.scrollTo(0, 0);
-  if (view === 'income') $('#income-title').focus({preventScroll:true});
+  if (view === 'income') { window.dispatchEvent(new Event('income-route')); $('#income-title').focus({preventScroll:true}); }
 }
 window.addEventListener('hashchange', routeDashboard);
-function show(title){if(title==='Profile settings'){location.hash='settings/profile';return;}if(['Income','Clients','AI Coach','Coach Chat','Client Chats','Notifications'].includes(title)){const hash='#'+(title==='Client Chats'?'client-chats':title==='AI Coach'?'coach':title==='Coach Chat'?'chat':title.toLowerCase());if(location.hash===hash)routeDashboard();else location.hash=hash;return;}if(title==='My Page'){location.href='page-editor.html';return;}$('#panelTitle').textContent=title;const panel=$('#panel');panel.replaceChildren();panel.append(node('p',({Analytics:'Analytics will appear once tracking is connected.'})[title]||'This feature is not connected yet. You can edit and publish your creator page now.'));$('dialog').showModal();}
+function show(title){if(title==='Profile settings'){location.hash='settings/profile';return;}if(['Income','Clients','AI Coach','Broadcasts','Client Chats','Notifications'].includes(title)){const hash='#'+(title==='Client Chats'?'client-chats':title==='AI Coach'?'coach':title==='Broadcasts'?'broadcasts':title.toLowerCase());if(location.hash===hash)routeDashboard();else location.hash=hash;return;}if(title==='My Page'){location.href='page-editor.html';return;}$('#panelTitle').textContent=title;const panel=$('#panel');panel.replaceChildren();panel.append(node('p',({Analytics:'Analytics will appear once tracking is connected.'})[title]||'This feature is not connected yet. You can edit and publish your creator page now.'));$('dialog').showModal();}
 document.querySelectorAll('[data-open]').forEach(b=>b.onclick=()=>show(b.dataset.open));
 document.querySelectorAll('[data-copy]').forEach(b=>b.onclick=async()=>{try{await navigator.clipboard.writeText(publicLink(page));$('#notice').textContent='Page link copied. Publish your page before sharing it.';}catch{$('#notice').textContent=publicLink(page);}});
 $('#menu').onclick=()=>$('#menu').setAttribute('aria-expanded',document.body.classList.toggle('menu-open'));
