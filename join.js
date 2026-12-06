@@ -1,3 +1,4 @@
+import {savedRegistration,rememberRegistration,forgetRegistration} from './registration-memory.js';
 import {db,publicDb} from './supabase-client.js';
 import {countryOptions,registrationNumber} from './vendor/join-phone.js';
 import {setupCountryPicker} from './join-country-picker.js';
@@ -15,6 +16,7 @@ const name=(privateTest?page.data?.draft:page.data?.content)?.name?.trim();
 if(!name){id('signup').hidden=true;id('status').textContent=privateTest?'Sign in with the creator account that owns this QR code.':'Open the link on your coach’s published page.';}
 else {
   id('heading').textContent = 'Start coaching with ' + name;
+  id('signup').hidden=false;
   if(directTicket){
     id('mobile-label').hidden=true;
     id('mobile').disabled=true;
@@ -22,7 +24,15 @@ else {
     id('submit').textContent='Continue to onboarding';
     id('country').disabled=true;
   }else{
+    id('signup').hidden=Boolean(savedRegistration(slug,privateTest));
     setupCountryPicker(countryOptions());
+    if(!privateTest && !id('signup').hidden){
+      publicDb.rpc('published_dedicated_message_line',{page_slug:slug}).then(({data:line})=>{
+        if(!/^\+[1-9]\d{7,14}$/.test(line) || id('signup').hidden)return;
+        id('existing-chat').href='sms:'+line;
+        id('returning-client').hidden=false;
+      }).catch(()=>{});
+    }
   }
 }
 
@@ -33,12 +43,11 @@ async function check(ref) {
   if (/^\+[1-9]\d{7,14}$/.test(line)) {
     const {data:greeting} = await (privateTest ? db : publicDb).rpc('client_registration_greeting',{browser_ref:ref});
     if (greeting) {
-      id('status').textContent = 'Send “' + greeting + '” from the number you entered. Your coach will reply with your personal onboarding link.';
+      id('status').textContent = 'Open Messages to continue with your coach.';
       const message = id('message');
       message.href = 'sms:' + line + '?body=' + encodeURIComponent(greeting);
       message.textContent = 'Open Messages';
       message.onclick = null;
-      try{sessionStorage.setItem('coachline-join:'+slug,ref);}catch{}
       message.hidden = false;
       return;
     }
@@ -47,7 +56,7 @@ async function check(ref) {
     timer = setTimeout(() => check(ref), 10000);
     return;
   }
-  id('status').textContent = 'Messaging setup is taking longer than usual. Check again here or reopen this page and enter the same number.';
+  id('status').textContent = 'Messaging setup is taking longer than usual. Check again here in a moment.';
   const retry = id('message');
   retry.textContent = 'Check messaging setup';
   retry.href = '#';
@@ -59,13 +68,31 @@ async function check(ref) {
     check(ref);
   };
 }
+function resume(ref) {
+  id('signup').hidden=true;
+  id('intro').hidden=true;
+  id('returning-client').hidden=true;
+  id('switch-number').hidden=false;
+  id('heading').textContent='Message '+name;
+  id('status').textContent='Checking your messaging setup…';
+  return check(ref);
+}
+id('switch-number').onclick=e=>{
+  e.preventDefault();
+  forgetRegistration(slug,privateTest);
+  location.reload();
+};
+const saved=name && !directTicket && savedRegistration(slug,privateTest);
+if(saved)void resume(saved);
 id('signup').onsubmit=async e=>{
   e.preventDefault();
   if(directTicket){
     id('submit').disabled=true;
     try {
-      const {data,error}=await publicDb.rpc('accept_direct_coaching_invite',{ticket:directTicket,page_slug:slug,consent:id('agree').checked,old_enough:id('age').checked});
+      const ref=crypto.randomUUID();
+      const {data,error}=await publicDb.rpc('accept_direct_coaching_invite_with_visit',{browser_ref:ref,ticket:directTicket,page_slug:slug,consent:id('agree').checked,old_enough:id('age').checked});
       if(error||!data)throw Error();
+      rememberRegistration(slug,ref);
       location.replace('./onboarding/#'+encodeURIComponent(data));
     }catch{
       id('status').textContent='Couldn’t open onboarding. Try again or text your coach for a fresh link.';
@@ -79,6 +106,6 @@ id('signup').onsubmit=async e=>{
   const ref=crypto.randomUUID();
   const {error}=await (privateTest?db:publicDb).rpc(privateTest?'request_creator_self_test':'request_client_messaging',{page_slug:slug,mobile,consent:id('agree').checked,old_enough:id('age').checked,browser_ref:ref});
   if(error){id('status').textContent=privateTest && error.message.includes('signup mobile')?'Use the mobile number registered with this creator account.':'Messaging setup could not start. Please try again.';id('submit').disabled=false;return;}
-  id('signup').hidden=true;id('status').textContent='We’re setting up your number. Keep this page open until the Messages button appears.';
-  clearTimeout(timer);await check(ref);
+  rememberRegistration(slug,ref,privateTest);
+  clearTimeout(timer);await resume(ref);
 };

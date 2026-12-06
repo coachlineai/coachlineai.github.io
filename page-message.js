@@ -1,3 +1,4 @@
+import {savedRegistration} from './registration-memory.js';
 import {SUPABASE_URL,PUBLISHABLE_KEY,publicDb} from './supabase-client.js';
 
 export function clientJoinPath(slug) {
@@ -38,8 +39,7 @@ export function wirePageMessage(doc,slug,displayName){
 // A returning, consented browser can reopen Messages directly. Resolve its
 // current greeting again because another trainer may now share this line.
 async function restoreMessagingLink(links,slug){
-  let ref;
-  try{ref=sessionStorage.getItem('coachline-join:'+slug);}catch{return;}
+  const ref=savedRegistration(slug);
   if(!ref)return;
   const [line,greeting]=await Promise.all([
     publicDb.rpc('client_registration_line',{browser_ref:ref}),

@@ -28,3 +28,25 @@ test('public message links greet the creator and record the referral separately 
     assert.equal(another.href,'./join.html?coach=another-creator');
   }finally{globalThis.fetch=originalFetch;delete globalThis.localStorage;}
 });
+
+test('registration survives a new tab and stays scoped to the coach and public flow',async()=>{
+  const {savedRegistration,rememberRegistration,forgetRegistration}=await import('../registration-memory.js');
+  function storage(){
+    const values=new Map();
+    return {getItem:k=>values.get(k),setItem:(k,v)=>values.set(k,v),removeItem:k=>values.delete(k)};
+  }
+  Object.defineProperty(globalThis,'localStorage',{configurable:true,value:storage()});
+  Object.defineProperty(globalThis,'sessionStorage',{configurable:true,value:storage()});
+  try {
+    sessionStorage.setItem('coachline-join:matthias','old-tab-ref');
+    assert.equal(savedRegistration('matthias'),'old-tab-ref');
+    sessionStorage.removeItem('coachline-join:matthias');
+    assert.equal(savedRegistration('matthias'),'old-tab-ref');
+    assert.equal(savedRegistration('another'),null);
+    rememberRegistration('matthias','test-ref',true);
+    assert.equal(savedRegistration('matthias'),'old-tab-ref');
+    forgetRegistration('matthias');
+    assert.equal(savedRegistration('matthias'),null);
+    assert.equal(savedRegistration('matthias',true),'test-ref');
+  } finally {delete globalThis.localStorage;delete globalThis.sessionStorage;}
+});
