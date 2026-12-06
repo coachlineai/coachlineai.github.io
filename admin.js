@@ -32,12 +32,20 @@ function navigation() {
     (name==='Bugs' && unread?'<span class="pill-count" aria-label="'+unread+' unread">'+unread+'</span>':'')+'</button>').join('');
   by('crumb').textContent=view();
 }
+function investigation(b) {
+  if (!b.investigation_id) return '';
+  if (b.investigation_finished_at) return '<div class="investigation"><b>ChatGPT findings</b><p>'+esc(b.investigation_finding)+'</p><small>'+esc(time(b.investigation_finished_at))+'</small></div>';
+  if (b.status!=='Investigating') return '';
+  const status=b.investigation_started_at?'ChatGPT is investigating':'Queued for ChatGPT’s hourly review';
+  return '<div class="investigation" role="status"><b>'+status+'</b><p>'+esc(b.investigation_check)+'</p><small>Requested '+esc(time(b.investigation_requested_at))+'</small></div>';
+}
 function bugRow(b,editable) {
   const title='<div class="bug-title"><b>'+esc(b.title)+'</b>'+(!b.read_at?'<i class="unread-dot" role="img" aria-label="Unread"></i>':'')+'<span class="tag">'+esc(b.status)+'</span></div>';
   const key=esc(b.fingerprint);
   const actions=editable?'<div class="bug-actions">'+(!b.read_at?'<button class="text-button" data-read="'+key+'">Mark read</button>':'')+
+    (b.status!=='Investigating' || b.investigation_finished_at ? '<button class="action-link" data-investigate="'+key+'">'+(b.investigation_finished_at?'Investigate again':'Investigate')+'</button>':'')+
     '<select data-state="'+key+'" aria-label="Status for '+esc(b.title)+'">'+['Open','Investigating','Resolved'].map(s=>'<option'+(s===b.status?' selected':'')+'>'+s+'</option>').join('')+'</select></div>':'';
-  return '<article class="bug-row"><span class="bug-icon">'+icon(views.Bugs)+'</span><div class="bug-content">'+title+'<p>'+esc(b.details)+'</p><div class="bug-meta">'+esc(b.source)+' · '+esc(b.severity)+' priority · '+esc(time(b.last_seen))+' · '+Number(b.occurrences)+' occurrence'+(b.occurrences===1?'':'s')+'</div></div>'+actions+'</article>';
+  return '<article class="bug-row"><span class="bug-icon">'+icon(views.Bugs)+'</span><div class="bug-content">'+title+'<p>'+esc(b.details)+'</p><div class="bug-meta">'+esc(b.source)+' · '+esc(b.severity)+' priority · '+esc(time(b.last_seen))+' · '+Number(b.occurrences)+' occurrence'+(b.occurrences===1?'':'s')+'</div>'+investigation(b)+'</div>'+actions+'</article>';
 }
 function overview() {
   const d=snapshot, open=d.bugs.filter(b=>b.status!=='Resolved');
@@ -106,8 +114,25 @@ async function triage(bug,action){
   if(result.error){by('feedback').textContent='Unable to save the change. Refresh and try again.';render();return;}
   const {data,error}=await db.rpc('admin_workspace');
   if(error){by('feedback').textContent='Change saved. Refresh to see the latest status.';return;}
-  snapshot=data;render();
+  snapshot=data;
+  if(action==='Investigating' && !['All','Investigating'].includes(bugFilter))bugFilter='Investigating';
+  render();
 }
+let checkingInvestigations=false;
+async function checkInvestigations(){
+  if(document.hidden || view()!=='Bugs' || loading || checkingInvestigations ||
+    !snapshot?.bugs.some(b=>b.status==='Investigating' && b.investigation_id && !b.investigation_finished_at))return;
+  const previous=snapshot;
+  checkingInvestigations=true;
+  try {
+    const {data,error}=await db.rpc('admin_workspace');
+    if(!error && previous===snapshot && view()==='Bugs' && JSON.stringify(data.bugs)!==JSON.stringify(snapshot.bugs)){
+      snapshot=data;render();
+    }
+  } finally {checkingInvestigations=false;}
+}
+window.setInterval(checkInvestigations,30000);
+document.addEventListener('visibilitychange',checkInvestigations);
 function closeMenu(){document.body.classList.remove('menu-open');by('menu').setAttribute('aria-expanded','false');}
 by('menu').onclick=()=>by('menu').setAttribute('aria-expanded',String(document.body.classList.toggle('menu-open')));
 by('logout').onclick=async()=>{const {error}=await db.auth.signOut({scope:'local'});if(error)by('feedback').textContent='Sign-out failed. Try again.';else location.replace('signin.html');};
@@ -116,6 +141,7 @@ document.addEventListener('click',e=>{
   if(b.dataset.go)go(b.dataset.go);
   else if(b.hasAttribute('data-refresh'))refresh();
   else if(b.dataset.filter){bugFilter=b.dataset.filter;render();}
+  else if(b.dataset.investigate){b.disabled=true;triage(b.dataset.investigate,'Investigating');}
   else if(b.dataset.read)triage(b.dataset.read,'read');
   else if(b.hasAttribute('data-read-all'))triage(null,'read_all');
 });
