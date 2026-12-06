@@ -1,5 +1,6 @@
 import {db,publicDb} from './supabase-client.js';
 import {countryOptions,registrationNumber} from './vendor/join-phone.js';
+import {setupCountryPicker} from './join-country-picker.js';
 const id=s=>document.getElementById(s);
 const params=new URLSearchParams(location.search);
 const privateTest=params.has('test');
@@ -21,7 +22,7 @@ else {
     id('submit').textContent='Continue to onboarding';
     id('country').disabled=true;
   }else{
-    id('country').replaceChildren(...countryOptions().map(({country,name,dial})=>new Option(name+' (+'+dial+')',country,false,country==='US')));
+    setupCountryPicker(countryOptions());
   }
 }
 
