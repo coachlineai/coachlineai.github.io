@@ -7,7 +7,7 @@ import {db,requireUser,accountPage,publicLink,protectRestoredPage} from './supab
 import { initCoach } from './coach.js?v=call-settings-2';
 import {initBilling} from './billing.js?v=recurring-plans';
 import { initIncome } from './income.js?v=workspace-3';
-import { showClients } from './clients.js?v=workspace-3';
+import { showClients } from './clients.js?v=report-4';
 const $=s=>document.querySelector(s);let user,page,profile;
 function node(tag,text){const n=document.createElement(tag);n.textContent=text;return n;}
 import {openHub} from './creator-hub.js?v=workspace-3';

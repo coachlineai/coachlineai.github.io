@@ -164,3 +164,20 @@ main h1 { font-size: clamp(28px,2.5vw,38px); line-height: 1.14; letter-spacing: 
 }
 .onboarding-report-dialog { width: min(820px, 95vw); }
 .onboarding-report-dialog .client-file { height: min(72vh, 900px); }
+.onboarding-report-dialog { width:min(820px,95vw); max-height:90dvh; overflow:auto; }
+.report-actions { display:flex; flex-wrap:wrap; align-items:center; gap:12px; margin:6px 0 14px; }
+.report-actions a,.report-actions button,.sample-activity { color:#513bad; font-weight:700; font-size:14px; }
+.report-actions a:first-child { padding:9px 14px; border-radius:8px; background:#513bad; color:white; text-decoration:none; }
+.intake-sheet { border:1px solid #dedbe7; border-radius:12px; padding:clamp(14px,3vw,28px); color:#242132; background:white; }
+.intake-heading { display:grid; gap:2px; margin-bottom:18px; }.intake-heading span { color:#584398; font-weight:700; }
+.intake-heading strong { font-size:clamp(23px,3.6vw,32px); overflow-wrap:anywhere; }
+.intake-heading small,.intake-metrics span { color:#686374; }
+.intake-metrics { display:grid;grid-template-columns:repeat(auto-fit,minmax(115px,1fr));gap:8px; }
+.intake-metrics>div { display:grid;gap:3px;background:#f3f0fa;border-radius:8px;padding:10px; }
+.intake-metrics b {font-size:19px;}.intake-metrics small {color:#584398;font-weight:700;}
+#panel .intake-sheet h3 {font-size:16px;padding-bottom:6px;border-bottom:1px solid #ddd9e7;margin:22px 0 0;}
+#panel .intake-sheet dl {display:block;margin:0;}
+#panel .intake-sheet dl>div {display:grid;grid-template-columns:minmax(100px,1fr) minmax(0,1.4fr);gap:12px;padding:7px 0;border:0;border-bottom:1px solid #efedf4;}
+#panel .intake-sheet dt,#panel .intake-sheet dd {font-size:14px;margin:0;overflow-wrap:anywhere;white-space:pre-wrap;text-align:left;}
+#panel .intake-sheet dt {color:#665f72;}#panel .intake-sheet dd {font-weight:500;}
+.roster-identity b {cursor:text;}#clients-view .registered-clients [data-feed] {font-size:12px;color:var(--violet);}

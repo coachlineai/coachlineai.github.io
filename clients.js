@@ -1,4 +1,4 @@
-import {liveRoster,leaveRoster} from './client-roster.js?v=workspace-3';
+import {liveRoster,leaveRoster} from './client-roster.js?v=report-4';
 import { escapeHtml as e } from './profile-render.js';
 
 const periods = ['Morning','Afternoon','Evening'];
@@ -35,7 +35,7 @@ function rosterRows() {
     (!filter || (filter==='reply' ? c.reply : filter==='today' ? c.checked : !c.checked)));
   rows.sort((a,b) => (sort==='reply' && Number(b.reply)-Number(a.reply)) || (sort==='za'?-1:1)*a.name.localeCompare(b.name));
   get('#roster-results').innerHTML = rows.length ? '<div class="roster-head"><span>Client</span><span>Today’s workout</span><span>Food logged</span><span>Latest update</span></div>'+
-    rows.map(c => '<a class="roster-row" href="#clients/'+c.id+'"><div class="client-name"><i>'+e(c.name[0])+'</i><div><b>'+e(c.name)+'</b><small>•• '+c.digits+'</small></div></div><div><b>'+e(c.workout)+'</b>'+progress(c)+'</div><div>'+ (checkedMeals(c).length?'~'+kcal(c)+' kcal<small>'+checkedMeals(c).length+' meals logged</small>':'No meals logged')+'</div><div>'+(c.reply?'<span class="needs">Needs reply</span> ':'')+e(c.message)+'<small>'+c.time+'</small></div></a>').join('') :
+    rows.map(c => '<div class="roster-row"><div class="client-name"><i>'+e(c.name[0])+'</i><div><b>'+e(c.name)+'</b><small>•• '+c.digits+'</small></div></div><div><b>'+e(c.workout)+'</b>'+progress(c)+'</div><div>'+ (checkedMeals(c).length?'~'+kcal(c)+' kcal<small>'+checkedMeals(c).length+' meals logged</small>':'No meals logged')+'</div><div>'+(c.reply?'<span class="needs">Needs reply</span> ':'')+e(c.message)+'<small>'+c.time+'</small><a class="sample-activity" href="#clients/'+c.id+'">View activity</a></div></div>').join('') :
     '<p class="client-empty">'+(sample?'No clients match your search and filter.':'No clients yet. Your coaching roster will appear here when clients join.')+'</p>';
 }
 function roster() {

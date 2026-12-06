@@ -1,6 +1,6 @@
 import {dailyTargets,formatTarget} from './supabase/functions/_shared/nutrition.js?v=targets2';
 import {openCoachingFeed} from './coaching-feed.js?v=targets2';
-import {db,SUPABASE_URL,PUBLISHABLE_KEY} from './supabase-client.js';
+import {db} from './supabase-client.js';
 import {escapeHtml as e} from './profile-render.js';
 
 const labels={once:'Lifetime',week:'Weekly',year:'Annual'};
@@ -46,7 +46,7 @@ export async function liveRoster(owner,preview){
   function clientCell(c){
     const name=c.name||'Client';
     const initials=name.trim().split(/\s+/).slice(0,2).map(part=>Array.from(part)[0]).join('');
-    const identity=c.onboarding_completed_at?`<button data-feed="${label(c.id)}">${label(name)}</button>`:`<b>${label(name)}</b>`;
+    const identity=`<b>${label(name)}</b>`;
     return `<th scope="row"><div class="roster-identity"><span class="roster-avatar" aria-hidden="true">${label(initials)}</span><div>${identity}${unread.has(c.id)?'<span class="client-unread">New</span>':''}<small>•• ${label(c.digits)} · ${c.onboarding_completed_at?'Joined':'Invited'} ${label(new Date(c.joined_at).toLocaleDateString())}</small></div></div></th>`;
   }
   const cell=(title,html)=>`<td data-label="${title}">${html}</td>`;
@@ -59,7 +59,7 @@ export async function liveRoster(owner,preview){
     const activity=c.report?`${label(c.report.status)}<small>${label(new Date(c.report.reported_at).toLocaleString())}</small>`:'—';
     const photo=c.photo==='Received'?`<button data-photo="${label(c.id)}">View photo</button>`:label(c.photo||'—');
     return cell('Coaching goal',label(c.mission||'—')+'<small>'+label(c.goal)+'</small>')+
-      cell('Latest activity',activity)+cell('Payment',c.payment?`<span class="payment-tag ${tone}" title="${label(c.payment)}">${label(statusText)}</span>${plan}`:'—')+
+      cell('Latest activity',activity+(c.onboarding_completed_at?`<small><button data-feed="${label(c.id)}">View activity</button></small>`:''))+cell('Payment',c.payment?`<span class="payment-tag ${tone}" title="${label(c.payment)}">${label(statusText)}</span>${plan}`:'—')+
       cell('Before photos',photo)+cell('Onboarding',pdf);
   }
   function nutritionCells(c){
@@ -127,19 +127,20 @@ export async function liveRoster(owner,preview){
     const dialog=document.querySelector('#panel').closest('dialog');
     const panel=dialog.querySelector('#panel');
     dialog.querySelector('#panelTitle').textContent=(isPdf?'Onboarding summary':'Before photo')+' · '+client.name;
+    dialog.classList.toggle('onboarding-report-dialog',isPdf);
     if(isPdf){
-      dialog.classList.add('onboarding-report-dialog');
-      dialog.addEventListener('close',()=>dialog.classList.remove('onboarding-report-dialog'),{once:true});
+      dialog.addEventListener('close',()=>{if(!dialog.open){dialog.classList.remove('onboarding-report-dialog');panel.replaceChildren();}},{once:true});
     }
     const loading=document.createElement('p');loading.textContent='Loading…';panel.replaceChildren(loading);dialog.showModal();
     try{
       let blob;
       if(isPdf){
-        const {data:{session}}=await db.auth.getSession();
-        if(!session || session.user.id!==owner)throw Error();
-        const res=await fetch(SUPABASE_URL+'/functions/v1/client-summary',{method:'POST',cache:'no-store',headers:{apikey:PUBLISHABLE_KEY,Authorization:'Bearer '+session.access_token,'Content-Type':'application/json'},body:JSON.stringify({id})});
-        if(!res.ok || !res.headers.get('content-type')?.includes('application/pdf'))throw Error();
-        blob=await res.blob();
+        const [result,{showReport}]=await Promise.all([db.rpc('creator_client_summary',{client:id}),import('./onboarding-report.js?v=1')]);
+        if(!loading.isConnected||!dialog.open)return;
+        if(result.error)throw Error();
+        if(!result.data){loading.textContent='This completed onboarding report is unavailable for this account.';return;}
+        await showReport(panel,dialog,result.data);
+        return;
       }else{
         const file=await db.rpc('creator_start_photo',{client:id});
         if(file.error||!file.data)throw Error();
@@ -148,12 +149,18 @@ export async function liveRoster(owner,preview){
       }
       if(!dialog.open||!loading.isConnected||run!==generation)return;
       const url=URL.createObjectURL(blob);
-      const link=document.createElement('a');link.href=url;link.textContent=isPdf?'Download PDF':'Download photo';link.download=(client.name||'Client')+(isPdf?' - onboarding.pdf':' - before photo');
-      const view=document.createElement(isPdf?'iframe':'img');view.src=url;view.className='client-file';
-      if(isPdf)view.title='Onboarding summary';else view.alt='Before photo shared by '+client.name;
+      const link=document.createElement('a');link.href=url;link.textContent='Download photo';link.download=(client.name||'Client')+' - before photo';
+      const view=document.createElement('img');view.src=url;view.className='client-file';
+      view.alt='Before photo shared by '+client.name;
       panel.replaceChildren(link,view);
-      dialog.addEventListener('close',()=>{URL.revokeObjectURL(url);panel.replaceChildren();},{once:true});
-    }catch{loading.textContent='Couldn’t open this file. Close this window and try again.';}
+      dialog.addEventListener('close',()=>{URL.revokeObjectURL(url);if(!dialog.open)panel.replaceChildren();},{once:true});
+    }catch{
+      if(!loading.isConnected||!dialog.open)return;
+      loading.textContent='Couldn’t load this file. ';
+      const retry=document.createElement('button');retry.textContent='Retry';retry.type='button';
+      retry.onclick=()=>{dialog.close();setTimeout(()=>out.querySelector('['+(isPdf?'data-pdf':'data-photo')+'="'+CSS.escape(id)+'"]')?.click(),0);};
+      loading.append(retry);
+    }
   };
   if(clientId && !root.hidden && !document.querySelector('dialog[open]')){
     const row=rows.find(r=>r.id===clientId);
