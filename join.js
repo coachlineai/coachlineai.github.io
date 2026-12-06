@@ -1,5 +1,5 @@
 import {db,publicDb} from './supabase-client.js';
-import {normalizeCreatorPhone} from './creator-contact.js';
+import {countryOptions,registrationNumber} from './vendor/join-phone.js';
 const id=s=>document.getElementById(s);
 const params=new URLSearchParams(location.search);
 const privateTest=params.has('test');
@@ -19,20 +19,12 @@ else {
     id('mobile').disabled=true;
     id('intro').textContent='You’ve already texted your coach. Confirm your age and messaging permission to start your personal onboarding.';
     id('submit').textContent='Continue to onboarding';
-  }else prefillCreatorPhone().catch(() => {});
+    id('country').disabled=true;
+  }else{
+    id('country').replaceChildren(...countryOptions().map(({country,name,dial})=>new Option(name+' (+'+dial+')',country,false,country==='US')));
+  }
 }
 
-async function prefillCreatorPhone() {
-  const session = await db.auth.getSession();
-  if (!session.data.session) return;
-  const owned = await db.from('creator_pages').select('id').eq('slug', slug).maybeSingle();
-  if (!owned.data) return;
-  const {data} = await db.auth.getUser();
-  const phone = data.user?.user_metadata?.creator_contact_phone;
-  const field = id('mobile');
-  if (typeof phone === 'string' && !field.value && document.activeElement !== field)
-    field.value = normalizeCreatorPhone(phone) || '';
-}
 let timer;
 let polls=0;
 async function check(ref) {
@@ -80,8 +72,8 @@ id('signup').onsubmit=async e=>{
     }
     return;
   }
-  const mobile=normalizeCreatorPhone(id('mobile').value);
-  if(!mobile){id('status').textContent='Enter a mobile number with its country code.';return;}
+  const mobile=registrationNumber(id('country').value,id('mobile').value);
+  if(!mobile){id('status').textContent='Check the selected country and enter your mobile number.';return;}
   id('submit').disabled=true;
   const ref=crypto.randomUUID();
   const {error}=await (privateTest?db:publicDb).rpc(privateTest?'request_creator_self_test':'request_client_messaging',{page_slug:slug,mobile,consent:id('agree').checked,old_enough:id('age').checked,browser_ref:ref});
