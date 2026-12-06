@@ -81,7 +81,7 @@ async function confirmPayment(){
         return;
       }
       el('heading').textContent=result.trialing?'Your 3-day free trial has started':'Payment confirmed';
-      el('message').textContent='Your plan is active. To get personalized plans and Friday check-ins, text COACH ON. Google Gemini processes your questionnaire and any voice notes, check-in photos or workout screenshots you share. Your trainer can read voice note transcripts and see your uploads. You can text COACH OFF anytime. On iMessage, your trainer’s reply setting applies automatically.';
+      el('message').textContent='Your onboarding answers are saved. Open Messages to talk with your AI coach and share your starting photos. You’ll find your private dashboard link in the conversation.';
       if(/^\+[1-9]\d{7,14}$/.test(result.coachPhone)){
         el('sms').href='sms:'+result.coachPhone;el('sms').hidden=false;
       }

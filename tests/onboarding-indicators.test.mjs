@@ -131,7 +131,7 @@ test('returning client with a missing baseline gets the illustrated guide for gr
     await greeting({content,stage:'coach',baseline:true,check:body=>{
       assert.match(body,/illustrated photo guide/);
       if(content.startsWith('Build me'))assert.match(body,/personalized plan comes after/);
-      assert.doesNotMatch(body,/dashboard|run for Monday/);
+      assert.match(body,/progress\/#access=example/);assert.doesNotMatch(body,/run for Monday/);
     }});
   }
 });

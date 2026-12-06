@@ -35,7 +35,7 @@ test('adult introduction uses the assigned trainer and sends no plans before the
   const {requests,plans,deliveries,stored}=await runStarter(false);
   assert.deepEqual(plans,[]);assert.deepEqual(requests,[]);
   assert.match(deliveries[0].content,/AI coach for Sam’s trainer/);
-  assert.doesNotMatch(deliveries[0].content,/dashboard|PLAN OK/);
+  assert.match(deliveries[0].content,/progress\/#access=test-only/);assert.doesNotMatch(deliveries[0].content,/PLAN OK/);
   assert.equal(stored.at(-1).state,'done');
 });
 test('saved baseline releases the profile-based meal and workout walkthrough',async()=>{

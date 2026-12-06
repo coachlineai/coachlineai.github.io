@@ -89,7 +89,8 @@ test('a paid client can speak a coaching question with photo permissions off and
     assert.equal(result.history[0][0].text,question);
     assert.equal(result.updates[0].question,question);
     assert.equal(result.updates.at(-1).answer,reply);
-    assert.equal(result.sent.length,1);
+    assert.equal(result.sent.length,voice?2:1);
+    assert.match(result.sent.at(-1).content,/progress\/#access=test/);
     if(voice){assert.equal(result.sent[0].media_url,'https://example.org/AudioMessage.caf');assert.equal(result.speech,reply)}
     else assert.ok(result.sent[0].content.startsWith(reply));
   }
@@ -147,7 +148,8 @@ test('native voice precedes separate links and a declined link queues only the l
     assert.equal(r.sent.length,2);
     assert.equal(r.sent[0].content,undefined);
     assert.match(r.sent[0].media_url,/\.caf$/);
-    assert.equal(r.sent[1].content,url);
+    assert.ok(r.sent[1].content.includes(url));
+    assert.match(r.sent[1].content,/coachlineai\.github\.io\/progress\/#access=test/);
     assert.equal(r.sent[1].media_url,undefined);
     const jobs=r.writes.filter(([table])=>table==='coaching_jobs');
     assert.equal(jobs.length,linkStatus===200?0:1);

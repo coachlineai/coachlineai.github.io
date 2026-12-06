@@ -481,11 +481,11 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
     return translated.replace(/\{\{LINK_(\d+)\}\}/g,(_:string,i:string)=>urls[Number(i)-1]);
   }
   const chooseVoice=()=>selectReplyVoice(db,profile.client_key,pilot.creator_id,m.service,'chat:'+m.message_handle);
-  async function sendCoachingReply(answer:string,voice:string|null|undefined,demo='',photo='',includeDashboard=true){
+  async function sendCoachingReply(answer:string,voice:string|null|undefined,demo='',photo=''){
     answer=await matchLanguage(answer);
     deliveredAnswer=answer;
     if(voice===null){
-      await sendCoachMessages(sender,pilot.phone_line,!includeDashboard||answer.includes('https://coachlineai.github.io/progress/')?answer:await withDashboard(answer),demo,photo);
+      await sendCoachMessages(sender,pilot.phone_line,answer.includes('https://coachlineai.github.io/progress/')?answer:await withDashboard(answer),demo,photo);
       return true;
     }
     const {script,links}=spokenReply(answer,Infinity);
@@ -501,7 +501,7 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
       }
       if(accepted){
         let dashboard='';
-        if(profile.coaching_processing_consent_at && /\bdashboard\b/i.test(script) && !links.includes('coachlineai.github.io/progress/')){
+        if(profile.coaching_processing_consent_at && !links.includes('coachlineai.github.io/progress/')){
           try{dashboard=await progressLink(db,profile.client_key,'today');}
           catch{console.warn('Dashboard link unavailable after voice delivery');}
         }
@@ -587,7 +587,7 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
       if(skipGuide)reply='Sure. Your saved views will be here when you’re ready. What would you like to ask about your training or meals?';
       else if(wantsGuide)reply='Here’s the illustrated guide for your front, back and side photos: '+photoGuide;
       else if(!profile.coaching_processing_consent_at)reply=consentCopy;
-      else if(baseline && !baseline.introduced)reply='Your questionnaire is complete. I’ll introduce myself here and walk you through the next step.';
+      else if(baseline && !baseline.introduced)reply='Your onboarding answers are saved. We can chat here. Next up are your starting photos. Here’s the guide: '+photoGuide;
       else if(!photoAllowed)reply='Photo guide: '+photoGuide+'\n\n'+await photoPermissionLink(db,profile.client_key);
       else if(isSubmission && media)reply=await checkPhoto(db,profile,media,tag?.view||'',loadPhoto);
       else if(contextPhoto)reply='If this is a progress photo, resend it with FRONT, BACK or SIDE in the caption. For food or equipment, add what you’d like me to check.';
@@ -612,7 +612,7 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
     }catch{reply='I couldn’t finish saving that photo. Please resend it with its view in the caption.';}
     try{
       if(profile.coaching_processing_consent_at){
-        if(!await sendCoachingReply(reply,await chooseVoice(),'','',false))return done();
+        if(!await sendCoachingReply(reply,await chooseVoice()))return done();
       }else await sendCoachMessages(sender,pilot.phone_line,reply,'');
       await read(db.from('coach_phone_turns').update({state:'accepted',answer:reply}).eq('handle',m.message_handle));
     }catch{await db.from('coach_phone_turns').update({state:'delivery_unconfirmed'}).eq('handle',m.message_handle);}

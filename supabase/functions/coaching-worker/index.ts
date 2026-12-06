@@ -272,12 +272,17 @@ async function process(j:any){
       const useHip=hip && (!customGreeting || customGreeting==='Hey, whassup!' ||
         (hip==='Hey, whassup!' && /\b(?:man|bro|dude)\b/i.test(customGreeting)));
       const greeting=useHip ? hip : customGreeting || 'Hey'+(c.first_name?' '+c.first_name:'')+'!';
-      const hello=greeting+' I’m '+(step.trainer?'the AI coach for '+step.trainer:'your AI fitness coach')+'. I have your onboarding answers. I’ll use them to guide your meals and training, and you can ask me questions here. Here’s your illustrated photo guide: https://coachlineai.github.io/photo-guide/';
+      const hello=greeting+' I’m '+(step.trainer?'the AI coach for '+step.trainer:'your AI fitness coach')+'. Your onboarding answers are saved. We can talk right here. Next up are your starting photos. Here’s the guide: https://coachlineai.github.io/photo-guide/';
       batch=[say('coach',introduction?hello:c.photo_consent_version==='progress-photos-v2' && c.photo_consent_at?step.prompt:'Your photo guide: https://coachlineai.github.io/photo-guide/\n\n'+await photoPermissionLink(db,c.client_key))];
     }else{
       batch=await messages(j,c,coach.published_style);
       if(!batch.length)batch.push(say('dashboard','View your dashboard'));
       else if(!j.input?.goalMilestone && !j.input?.reportedWin)batch[batch.length-1].withDashboard=true;
+    }
+    // Attach one private dashboard per coaching batch, including the first photo request.
+    if(j.kind!=='creator_message' && !j.input?.linkOnly){
+      const last=batch.filter(message=>!message.saveOnly && !message.linkOnly && !message.hostedMedia).at(-1);
+      if(last && last.kind!=='dashboard')last.withDashboard=true;
     }
     if(!j.messages)await update({messages:batch});
     for(let i=j.cursor_index;i<batch.length;i++){
@@ -304,7 +309,7 @@ async function process(j:any){
       const note=voice && speech && await prepareVoiceNote(db,c.client_key,c.creator_id,voice,speech.script || (speech.links?'Here’s the link you asked for.':''),generate,j.input?.replyLanguage);
       if(voice && !note)throw Error('Retry audio preparation');
       async function textContent(){
-        if(batch[i].withDashboard)return content+'\n\nView your dashboard: '+await progressLink(db,c.client_key,'today');
+        if(batch[i].withDashboard && !content.includes('coachlineai.github.io/progress/'))return content+'\n\nView your dashboard: '+await progressLink(db,c.client_key,'today');
         if(batch[i].kind==='dashboard')return content+': '+await progressLink(db,c.client_key,'today');
         return content;
       }
@@ -312,7 +317,7 @@ async function process(j:any){
         headers:{'Content-Type':'application/json','sb-api-key-id':Deno.env.get('SENDBLUE_API_KEY_ID')!,'sb-api-secret-key':Deno.env.get('SENDBLUE_API_SECRET_KEY')!},
         signal:AbortSignal.timeout(10000),body:JSON.stringify({number:c.phone,from_number:coach.phone_line,...fields})});
       if(note && speech && !batch[i].linksPrepared){
-        const wantsDashboard=(!introduction && !invitation && !voiceTurn && batch[i].withDashboard) || /\bdashboard\b/i.test(speech.script);
+        const wantsDashboard=batch[i].withDashboard || /\bdashboard\b/i.test(speech.script);
         const dashboard=wantsDashboard && !speech.links.includes('coachlineai.github.io/progress/') ? await progressLink(db,c.client_key,'today') : '';
         const links=voiceLinks(speech.links,voiceTurn?j.input.demo:'',voiceTurn?j.input.photo:'',dashboard);
         if(links){
