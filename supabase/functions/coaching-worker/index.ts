@@ -52,7 +52,7 @@ function writtenDay(part:string,day:string,items:string){
   return title+' · '+day+'\n\n'+items.split(/\s*\|\s*|\s*;\s*/).filter(Boolean).map(item=>'• '+item.trim()).join('\n');
 }
 function dayPlanMessage(part:string,week:string,c:any,approvalPrompt:string):Message{
-  const day=routineClock(c.routine_zone)?.weekday || weekdays.find(d=>week.includes(d+':'));
+  const day=routineClock(c.routine_zone || 'UTC')?.weekday;
   const line=day && week.split('\n').map(s=>s.trim()).find(s=>s.startsWith(day+':'));
   if(!line)throw Error('Missing plan day');
   return {kind:part,body:week,displayText:writtenDay(part,day,line.slice(day.length+1).trim()),textOnly:true,approvalPrompt};
