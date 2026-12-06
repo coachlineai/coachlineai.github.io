@@ -50,7 +50,7 @@ async function incoming({words=question,content='',lang='en',localized='',eligib
     },
     rpc(name,args){
       if(name==='record_workout_checkin'){writes.push(['client_activity',{kind:args.entry_kind,body:args.summary}]);return Promise.resolve({data:args.training_day});}
-      const answers={client_message_owner:'owner',pilot_client_ready:true,coach_has_paid_access:eligible,
+      const answers={route_creator_message:{action:'coach',owner:'owner'},client_message_owner:'owner',pilot_client_ready:true,coach_has_paid_access:eligible,
         attributed_client_message_gate:{stage:'coach',ready:true,age},client_baseline_step:baseline?{introduced:true}:null,coach_photo_set:{key:'starting',missing:['back','side']},claim_client_phone_turn:'claimed',
         claim_client_chat_turn:duplicate?'duplicate':eligible?'claimed':'unpaid',issue_client_progress_link:'test'};
       assert.ok(Object.hasOwn(answers,name),'unexpected RPC '+name);

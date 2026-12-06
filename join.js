@@ -1,3 +1,4 @@
+import {messageHref} from './page-message.js?v=directory1';
 import {savedRegistration,rememberRegistration,forgetRegistration} from './registration-memory.js';
 import {db,publicDb} from './supabase-client.js';
 import {countryOptions,registrationNumber} from './vendor/join-phone.js';
@@ -27,9 +28,10 @@ else {
     id('signup').hidden=Boolean(savedRegistration(slug,privateTest));
     setupCountryPicker(countryOptions());
     if(!privateTest && !id('signup').hidden){
-      publicDb.rpc('published_dedicated_message_line',{page_slug:slug}).then(({data:line})=>{
-        if(!/^\+[1-9]\d{7,14}$/.test(line) || id('signup').hidden)return;
-        id('existing-chat').href='sms:'+line;
+      publicDb.rpc('page_message_entry',{page_slug:slug}).then(({data})=>{
+        const href=messageHref(data);
+        if(!href || id('signup').hidden)return;
+        id('existing-chat').href=href;
         id('returning-client').hidden=false;
       }).catch(()=>{});
     }

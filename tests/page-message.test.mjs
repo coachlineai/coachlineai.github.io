@@ -20,6 +20,9 @@ test('public message links greet the creator and record the referral separately 
     assert.deepEqual(sent[0],sent[1]);
     assert.equal(sent[0].page_slug,'matthias');
     assert.equal(button.href,'./join.html?coach=matthias');
+    const direct=link();
+    wirePageMessage({querySelectorAll:()=>[direct]},'whitney','Whitney',{line:'+12025550101',greeting:'Whassup Whitney'});
+    assert.equal(direct.href,'sms:+12025550101?body=Whassup%20Whitney');
     const repeat=link();wirePageMessage({querySelectorAll:()=>[repeat]},'matthias','Matthias McKinnon');
     assert.equal(repeat.href,button.href);
     const another=link();wirePageMessage({querySelectorAll:()=>[another]},'another-creator','  Zoë Adams  ');another.click();

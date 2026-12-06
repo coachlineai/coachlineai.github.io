@@ -291,7 +291,26 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
     });
     await sendPart('link',async()=>{await sendCoachMessages(sender,m.to_number,link,'');});
   }
-  const routing=await db.rpc('client_message_owner',{sender,destination:m.to_number,greeting:m.opted_out?'STOP':caption});
+  const routeArgs={sender,destination:m.to_number,greeting:m.opted_out?'STOP':caption,inbound_handle:m.message_handle};
+  const directory=await db.rpc('route_creator_message',routeArgs);
+  if(directory.error)return new Response(null,{status:503});
+  const choice=directory.data;
+  if(choice?.action==='silent')return done();
+  if(choice?.action==='busy')return new Response(null,{status:503});
+  if(choice?.action==='menu'){
+    const receipt={sender,destination:m.to_number,inbound_handle:m.message_handle};
+    try{
+      await sendCoachMessages(sender,m.to_number,choice.text,'');
+      await read(db.rpc('finish_creator_menu',{...receipt,accepted:true}));
+    }catch{
+      await db.rpc('finish_creator_menu',{...receipt,accepted:false});
+      return new Response(null,{status:503});
+    }
+    return done();
+  }
+  if(choice && (!choice.owner || !['invite','coach'].includes(choice.action)))return new Response(null,{status:503});
+  const routing=choice ? {data:choice.owner,error:null} :
+    await db.rpc('client_message_owner',{sender,destination:m.to_number,greeting:routeArgs.greeting});
   if(routing.error)return new Response(null,{status:503});
   if(routing.data==='00000000-0000-0000-0000-000000000000' || (!gateway.creator_id && !routing.data)){
     if(!m.opted_out && !/^(stop|stopall|unsubscribe|cancel|end|quit|start|help)$/i.test(String(m.content||'').trim())) {
@@ -311,9 +330,14 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
     }
   }
   if(routing.data && routing.data!==gateway.creator_id){
-    const scoped=await db.from('coach_preview_sessions').select('published_style').eq('creator_id',routing.data).single();
+    const scoped=await db.from('coach_preview_sessions').select('published_style').eq('creator_id',routing.data).maybeSingle();
     if(scoped.error)return new Response(null,{status:503});
-    pilot={...gateway,creator_id:routing.data,published_style:scoped.data.published_style};
+    pilot={...gateway,creator_id:routing.data,published_style:scoped.data?.published_style ?? null};
+  }
+  if(choice?.action==='invite'){
+    const join='https://coachlineai.github.io/join.html?coach='+encodeURIComponent(choice.slug)+'#direct='+encodeURIComponent(choice.token);
+    try{await sendSetupLink(choice.owner,pilot.published_style,join,'age');}catch{return new Response(null,{status:503});}
+    return done();
   }
   let allowCoaching=sender===tester;
   if(routing.data){

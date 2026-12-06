@@ -14,7 +14,7 @@ const script=stripTypeScriptTypes(([personality,photoSource,source].join('\n')).
 
 const sender='+12025550101', line='+12025550102';
 
-async function greeting({canSpeak=true,pilot=true,voice=false,direct=false,seen=false,welcomeSent=false,envelopes=[],spoken=[],service='iMessage',stage='onboarding',failIndicators=false,failSend=false,processingMs=0,declineTyping=false,content='What’s up, Kenny?',duplicateGreeting=false,check,starterState='done',baseline=false,media='',uploadFails=false,age=30,photoConsent=true,detected='front',missing=['front','back','side']}={}) {
+async function greeting({directory=null,canSpeak=true,pilot=true,voice=false,direct=false,seen=false,welcomeSent=false,envelopes=[],spoken=[],service='iMessage',stage='onboarding',failIndicators=false,failSend=false,processingMs=0,declineTyping=false,content='What’s up, Kenny?',duplicateGreeting=false,check,starterState='done',baseline=false,media='',uploadFails=false,age=30,photoConsent=true,detected='front',missing=['front','back','side']}={}) {
   const calls=[];
   let sentBody;
   let handle;
@@ -31,7 +31,7 @@ async function greeting({canSpeak=true,pilot=true,voice=false,direct=false,seen=
     rpc(name,args){
       if(name==='claim_client_chat_turn')calls.push('general photo chat');
       if(name==='save_coach_photo_view')calls.push('saved '+detected);
-      return {data:{reserve_setup_reply:canSpeak,onboarding_link_seen:seen,claim_welcome_part:welcomeSent && args?.message_part==='welcome'?'delivered':'send',direct_coaching_invite:{token:'invite',slug:'matthias'},coach_photo_set:{key:'starting',missing},save_coach_photo_view:{result:'saved',missing:missing.filter(v=>v!==detected)},client_baseline_step:baseline?{introduced:true,prompt:'Your illustrated photo guide: https://coachlineai.github.io/photo-guide/ — send FRONT, BACK or SIDE for Kenny.'}:null,claim_setup_greeting:!duplicateGreeting,claim_client_phone_turn:'claimed',issue_client_progress_link:'example',client_message_owner:direct?null:'creator',pilot_client_ready:false,coach_has_paid_access:false,
+      return {data:{route_creator_message:directory,reserve_setup_reply:canSpeak,onboarding_link_seen:seen,claim_welcome_part:welcomeSent && args?.message_part==='welcome'?'delivered':'send',direct_coaching_invite:{token:'invite',slug:'matthias'},coach_photo_set:{key:'starting',missing},save_coach_photo_view:{result:'saved',missing:missing.filter(v=>v!==detected)},client_baseline_step:baseline?{introduced:true,prompt:'Your illustrated photo guide: https://coachlineai.github.io/photo-guide/ — send FRONT, BACK or SIDE for Kenny.'}:null,claim_setup_greeting:!duplicateGreeting,claim_client_phone_turn:'claimed',issue_client_progress_link:'example',client_message_owner:direct?null:'creator',pilot_client_ready:false,coach_has_paid_access:false,
         attributed_client_message_gate:{stage,age:baseline?30:undefined,ready:true,first:true,invite:'example'}}[name]};
     }
   };
@@ -222,4 +222,13 @@ test('after the fourth reserved reply only the relevant URL is sent',async()=>{
       assert.equal(envelopes.at(-1).media_url,undefined);
     }
   }
+});
+
+test('creator selection sends only a text even on a voice-enabled iMessage line',async()=>{
+  const envelopes=[],spoken=[];
+  const directory={action:'menu',text:'What influencer would you like to speak to?\n• Mathias\n• Whitney'};
+  const result=await greeting({directory,voice:true,content:'Hi',envelopes,spoken});
+  assert.equal(result.status,204);
+  assert.deepEqual(envelopes.map(e=>[e.content,e.media_url]),[[directory.text,undefined]]);
+  assert.deepEqual(spoken,[]);
 });

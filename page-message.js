@@ -7,7 +7,7 @@ export function clientJoinPath(slug) {
 
 // Reuse the lead on this browser so reopening Messages or tapping the number
 // and the main button does not count the same visit twice.
-export function wirePageMessage(doc,slug,displayName){
+export function wirePageMessage(doc,slug,displayName,entry){
   let links=doc.querySelectorAll('.contact a[href^="sms:"]');
   if(!links.length){
     const contact=doc.querySelector('.contact');
@@ -16,7 +16,8 @@ export function wirePageMessage(doc,slug,displayName){
     contact.replaceChildren(cta);links=[cta];
   }
   if(!links.length)return;
-  void restoreMessagingLink(links,slug).catch(()=>{});
+  const sms=messageHref(entry);
+  if(!sms)void restoreMessagingLink(links,slug).catch(()=>{});
   const key='coachline-page-lead:'+slug;
   let id=crypto.randomUUID();
   try{
@@ -25,7 +26,7 @@ export function wirePageMessage(doc,slug,displayName){
     else localStorage.setItem(key,id);
   }catch{/* The link still works when storage is unavailable. */}
   for(const link of links){
-    link.href=clientJoinPath(slug);
+    link.href=sms || clientJoinPath(slug);
     link.addEventListener('click',()=>{
       try { localStorage.setItem('coachline-last-page-click',id); } catch {}
       fetch(SUPABASE_URL+'/rest/v1/rpc/record_creator_page_click',{
@@ -47,4 +48,9 @@ async function restoreMessagingLink(links,slug){
   ]);
   if(!/^\+[1-9]\d{7,14}$/.test(line.data)||!greeting.data)return;
   for(const link of links)link.href='sms:'+line.data+'?body='+encodeURIComponent(greeting.data);
+}
+
+export function messageHref(entry){
+  if(!/^\+[1-9]\d{7,14}$/.test(entry?.line) || !entry.greeting)return '';
+  return 'sms:'+entry.line+'?body='+encodeURIComponent(entry.greeting);
 }
