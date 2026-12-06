@@ -200,6 +200,33 @@ async function setupReply(stage:string,intent:string,first:boolean){
   }catch{return fallback;}
 }
 
+// Before intake, only a coarse intent reaches Gemini. All spoken options redirect to setup.
+async function onboardingNudge(text:string,hip:boolean,direct:boolean){
+  const intent=/\b(?:talk|chat|vent|hang out)\b/i.test(text)?'chat':
+    /\b(?:meal|food|diet|calories|protein|nutrition)\b/i.test(text)?'nutrition':
+    /\b(?:workout|exercise|lifting|training|reps)\b/i.test(text)?'training':
+    completionText(text)?'completion':/\?|^(?:how|when|where|can|what|why)\b/i.test(text)?'question':'other';
+  const lines={
+    chat:['I hear you. We can talk once you’re set up.','I’m here for that conversation.'],
+    nutrition:['I hear you on the food question.','Got you. We can get into nutrition once you’re set up.'],
+    training:['I hear you on training.','Got you. We can talk workouts once you’re set up.'],
+    completion:['I hear you. Your setup still shows as unfinished.','Got it. There’s still a step to finish.'],
+    question:['I hear your question.','Got you. We can get into that after setup.'],
+    other:['I hear you.','Got your message.']
+  }[intent];
+  const closers=hip?['Let’s freaking gooo!','Let’s get it!','Then we’re off!']:['','I’ll see you there.'];
+  let acknowledgement=0,ending=0;
+  try{
+    const result=await generate([{text:JSON.stringify({intent,acknowledgements:lines,closers})}],
+      'Choose a natural acknowledgement and closing for a short spoken onboarding reminder. Return their zero-based indices.',
+      {type:'OBJECT',properties:{ack:{type:'INTEGER'},closing:{type:'INTEGER'}},required:['ack','closing']},4000);
+    if(Number.isInteger(result.ack) && lines[result.ack])acknowledgement=result.ack;
+    if(Number.isInteger(result.closing) && result.closing>=0 && result.closing<closers.length)ending=result.closing;
+  }catch{/* Use the first matching acknowledgement and closing. */}
+  const step=direct?'If you’re 18 or older, tap the link to confirm your age and get onboarding started.':'Tap the link and finish your onboarding so we can talk more.';
+  return [lines[acknowledgement],step,closers[ending]].filter(Boolean).join(' ');
+}
+
 async function handleInbound(req: Request, acknowledge: (number: string, line: string, service: unknown) => Promise<void>, beforeReply: () => Promise<void>) {
   let takeoverClient:string|null=null;
   let beginPaidTyping: (() => Promise<void>) | undefined;
@@ -234,6 +261,7 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
   let media = typeof m.media_url === 'string' ? m.media_url.trim() : '';
   if ((!caption && !media) || caption.length>1000 || typeof m.message_handle !== 'string' || !m.message_handle || m.message_handle.length>200) return done();
   async function sendWelcome(owner:string,style:unknown,link:string,direct:boolean){
+    const stageName=direct?'age':'onboarding';
     async function sendPart(part:string,deliver:()=>Promise<void>){
       const args={owner_id:owner,inbound_handle:m.message_handle,message_part:part};
       const claim=await read(db.rpc('claim_welcome_part',args));
@@ -244,18 +272,24 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
         await read(db.rpc('finish_welcome_part',{...args,accepted:false}));
         throw error;
       }
-      await read(db.rpc('finish_welcome_part',{...args,accepted:true}));
+      if(part==='link')await read(db.rpc('finish_onboarding_link',{owner_id:owner,sender,inbound_handle:m.message_handle,stage_name:stageName}));
+      else await read(db.rpc('finish_welcome_part',{...args,accepted:true}));
     }
     await sendPart('welcome',async()=>{
       const hip=Boolean(hipGreeting(style));
-      let opener=hip?'Let’s freaking gooo!':'Welcome!';
-      try{
-        const result=await generate([{text:hip?'Hip, upbeat gym partner':'Warm, friendly fitness coach'}],
-          'Write only a short welcoming exclamation in the specified tone. Maximum six words. No names, age, questions, directions, links or coaching advice.',
-          {type:'OBJECT',properties:{opener:{type:'STRING'}},required:['opener']},4000);
-        if(typeof result.opener==='string' && /^[\p{L} ’'!,.-]{2,45}$/u.test(result.opener) && result.opener.trim().split(/\s+/).length<=6)opener=result.opener.trim();
-      }catch{/* Use the matching local greeting if generation times out. */}
-      const script=opener+' I’m your AI coach. '+(direct?'If you’re 18 or older, tap the link I’m sending to confirm and start onboarding.':'Tap the link I’m sending and let’s get your onboarding started!');
+      const seen=await read(db.rpc('onboarding_link_seen',{owner_id:owner,sender,stage_name:stageName}));
+      let script:string;
+      if(seen)script=await onboardingNudge(caption,hip,direct);
+      else {
+        let opener=hip?'Let’s freaking gooo!':'Welcome!';
+        try{
+          const result=await generate([{text:hip?'Hip, upbeat gym partner':'Warm, friendly fitness coach'}],
+            'Write only a short welcoming exclamation in the specified tone. Maximum six words. No names, age, questions, directions, links or coaching advice.',
+            {type:'OBJECT',properties:{opener:{type:'STRING'}},required:['opener']},4000);
+          if(typeof result.opener==='string' && /^[\p{L} ’'!,.-]{2,45}$/u.test(result.opener) && result.opener.trim().split(/\s+/).length<=6)opener=result.opener.trim();
+        }catch{/* Use the matching local greeting if generation times out. */}
+        script=opener+' I’m your AI coach. '+(direct?'If you’re 18 or older, tap the link I’m sending to confirm and start onboarding.':'Tap the link I’m sending and let’s get your onboarding started!');
+      }
       async function currentVoice():Promise<string|null>{
         const row=await db.from('creator_elevenlabs_voices').select('voice_id').eq('creator_id',owner).eq('enabled',true).maybeSingle();
         if(row.error)throw Error('Voice lookup unavailable');
@@ -336,7 +370,10 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
     const row=await db.from('coach_client_intake').select('client_key,creator_id,coaching_paused,birth_date,first_name,photo_consent_at,photo_consent_version,photo_saved_at').eq('creator_id',pilot.creator_id).eq('phone',sender).single();
     if(row.error)return new Response(null,{status:503});
     if(row.data.coaching_paused)return done();
-    if(greeting){
+    // Coalesce greetings while composing the first link. After delivery, even a new
+    // "hey" gets a reminder. Same-handle retries are still deduplicated by the gate.
+    const priorGreetingLink=greeting && intake.stage==='onboarding' && await read(db.rpc('onboarding_link_seen',{owner_id:pilot.creator_id,sender,stage_name:'onboarding'}));
+    if(greeting && !priorGreetingLink){
       const claim=await db.rpc('claim_setup_greeting',{owner_id:pilot.creator_id,client:row.data.client_key,inbound_handle:m.message_handle,stage:intake.stage});
       if(claim.error)return new Response(null,{status:503});
       if(!claim.data)return done();
