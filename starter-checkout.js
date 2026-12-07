@@ -1,3 +1,4 @@
+// Starter enrollment stays disabled until billing verification.
 const endpoint='https://kvpngwwaemdjwchslcov.supabase.co/functions/v1/starter-checkout';
 const headers={'Content-Type':'application/json',apikey:'sb_publishable_Ls2Da1rHiPIT8VR-9RbSGw_FkS_ofgL'};
 const prefix='coachline-starter-receipt:';
