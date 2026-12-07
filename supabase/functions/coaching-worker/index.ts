@@ -192,6 +192,31 @@ async function process(j:any){
       await update({state:'done',lease:null});
       return;
     }
+    const boundary=j.input?.boundary;
+    const direct=j.input?.voiceTurn || j.input?.replyReceivedAt || j.input?.gymTurn || j.input?.linkOnly || j.input?.manual || j.input?.receipt || j.input?.reportedWin || j.input?.reportedSkip;
+    async function holdForQuietHours(){
+      if(direct || !c.routine_zone)return false;
+      const clock=routineClock(c.routine_zone);
+      if(!clock)return false;
+      const hour=Number(clock.time.slice(0,2)),minute=Number(clock.time.slice(3));
+      if(boundary){
+        if(!c.routine_reminders || clock.day!==j.input.day || hour!==(boundary==='morning'?8:21)){
+          await update({state:'skipped',lease:null});return true;
+        }
+        return false;
+      }
+      let delay=0;
+      if(hour<8 || hour>=21)delay=Math.min(60,((8-hour+24)%24)*60-minute);
+      else if(hour===8 && c.routine_reminders){
+        const greeting=await read(db.from('coaching_jobs').select('state').eq('client_id',c.client_key).eq('job_key','greeting:'+clock.day+':morning').maybeSingle());
+        if(greeting?.state!=='done')delay=2;
+      }
+      if(delay){
+        await update({state:'queued',lease:null,next_at:new Date(Date.now()+delay*60000)});return true;
+      }
+      return false;
+    }
+    if(await holdForQuietHours())return;
     const goalStillCurrent=async()=>{
       const [job,profile]=await Promise.all([
         read(db.from('coaching_jobs').select('input').eq('id',j.id).eq('lease',j.lease).single()),
@@ -233,7 +258,7 @@ async function process(j:any){
       const pick=(variants:string[])=>variants[dayIndex%variants.length];
       const greeting=period==='morning'?pick(['Rise and grind! Let’s goooo!','Morning, champ! New day, fresh start.','Good morning! Let’s bring that energy.']):
         period==='afternoon'?pick(['Good afternoon, champ!','Whassup! Hope your afternoon’s treating you right.','Afternoon, superstar!']):
-        pick(['Hope you’re having a good night!','Evening, champ!','Whassup! How’s your evening going?']);
+        pick(['Hope your evening’s going well!','Evening, champ!','Whassup! How’s your evening going?']);
       const plans=await currentPlans(db,c.client_key);
       const todayLine=(plan:string)=>plan.split('\n').find(line=>line.startsWith(clock!.weekday+':'))?.split(':').slice(1).join(':').trim()||'';
       const meals=Array.from(todayLine(plans.meal).matchAll(/(?:^|\|)\s*(Breakfast|Lunch|Snack|Dinner)\s*:/gi),m=>m[1].toLowerCase());
@@ -243,9 +268,18 @@ async function process(j:any){
       const schedule=await read(db.from('client_activity').select('body').eq('client_id',c.client_key).eq('workout_date',day).eq('kind','workout_schedule').order('id',{ascending:false}).limit(1));
       const allDone=meals.length>0 && meals.every(meal=>completedMeals.has(meal)) && (daily.some((e:any)=>e.kind==='workout_done') || /^rest\b/i.test(schedule[0]?.body||workoutPlan));
       if(allDone){
-        if(j.input.followup || !(['Breakfast','Lunch','Dinner'].includes(slot) || slot==='Training plan' && hour<8)){await finish();return;}
+        if(slot==='Breakfast' && hour===8 || j.input.followup || !(['Breakfast','Lunch','Dinner'].includes(slot) || slot==='Training plan' && hour<8)){await finish();return;}
         j.input.message=greeting+' You’ve checked off today’s goals. Enjoy the rest of your '+period+'!';
       }else{
+        if(slot==='Breakfast' && j.input.followup && hour===9){
+          const morning=await read(db.from('coaching_jobs').select('id').eq('client_id',c.client_key).eq('job_key','greeting:'+day+':morning').maybeSingle());
+          const receipt=morning && await read(db.from('client_activity').select('created_at').eq('client_id',c.client_key).eq('event_key','job:'+morning.id+':0').maybeSingle());
+          if(!receipt){await finish();return;}
+          const due=Date.parse(receipt.created_at)+3600000;
+          if(due>Date.now()){await update({state:'queued',lease:null,next_at:new Date(due)});return;}
+          const replies=await read(db.from('coach_phone_turns').select('received_at').eq('creator_id',c.creator_id).eq('client_phone',c.phone).gte('received_at',receipt.created_at).limit(1));
+          if(replies.length){await finish();return;}
+        }
         const trainingPlan=slot==='Training plan';
         const workout=slot==='Workout'||trainingPlan;
         const logged=await read(db.from('client_activity').select('body,kind,meal_nutrients,exercise_sets').eq('client_id',c.client_key).eq('workout_date',day).in('kind',workout?['workout_done','workout_snap','workout_details','burn']:['meal_done','meal_log']));
@@ -276,10 +310,10 @@ async function process(j:any){
         if(j.input.followup){
           const turns=await read(db.from('coach_phone_turns').select('received_at').eq('creator_id',c.creator_id).eq('client_phone',c.phone).order('received_at',{ascending:false}).limit(1));
           const last=Date.parse(turns[0]?.received_at);
-          if(last && Date.now()-last>3600000 && hipGreeting(coach.published_style)){
-            j.input.message='Whassup! '+pick(['Get your ass up, let’s work! 😂','What are you doing, sleeping? Let’s goooo! 😂','Come on, that couch has had you long enough. Let’s work!'])+' '+j.input.message;
+          if((slot==='Breakfast' && hour===9 || last && Date.now()-last>3600000) && hipGreeting(coach.published_style)){
+            j.input.message='Whassup! '+pick(['GET YOUR ASS UP, LET’S WORK! 😤','WHAT ARE YOU DOING, SLEEPING?! LET’S GOOOO! 😡','DAMN, DID THE COUCH SIGN YOU TO A LIFETIME DEAL?! LET’S MOVE! 😤'])+' '+j.input.message;
           }
-        }else j.input.message=greeting+' '+j.input.message;
+        }else if(slot!=='Breakfast')j.input.message=greeting+' '+j.input.message;
       }
     }
     if(c.daily_step && j.kind!=='creator_message' && !await read(db.rpc('daily_coaching_access',{owner_id:c.creator_id,sender:c.phone}))){await update({state:'skipped',lease:null});return;}
@@ -295,7 +329,8 @@ async function process(j:any){
       }catch{console.warn('Starter typing indicator unavailable');}
     }
     let batch:Message[];
-    if(j.messages)batch=j.messages;
+    if(boundary)batch=[{kind:'coach',body:j.input.message,textOnly:true}];
+    else if(j.messages)batch=j.messages;
     else if(c.daily_step==='allergies' && j.job_key==='starter'){batch=await messages({...j,input:{allergyPrompt:true}},c,coach.published_style);}
     else if(introduction || invitation){
       const step=await read(db.rpc('client_baseline_step',{client:c.client_key}));
@@ -380,6 +415,7 @@ async function process(j:any){
       if(voice && !await canSend(c,dedicated)){await update({state:'queued',lease:null,next_at:new Date(Date.now()+3600000)});return;}
       if(j.input?.goalMilestone && !await goalStillCurrent()){await update({state:'done',lease:null});return;}
       if(await skipIfTakenOver())return;
+      if(await holdForQuietHours())return;
       await update({state:'sending'});
       sending=true;
       let response=await send(fields);
@@ -389,6 +425,7 @@ async function process(j:any){
         if(await skipIfTakenOver())return;
         const content=await fallbackText();
         sending=true;
+        if(await holdForQuietHours())return;
         response=await send({content});
       }
       if((note || batch[i].hostedMedia || batch[i].linkOnly) && response.status>=400 && response.status<500 && response.status!==408){

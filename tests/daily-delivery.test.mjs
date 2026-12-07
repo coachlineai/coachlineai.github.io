@@ -8,10 +8,10 @@ import {spokenReply,voiceLinks} from '../supabase/functions/_shared/reply-speech
 const source = ['../_shared/personality.ts','cycle.ts','trainer.ts','index.ts'].map(name =>
   readFileSync(new URL('../supabase/functions/coaching-worker/'+name,import.meta.url),'utf8')
     .replace(/^import .*;$/gm,'').replaceAll('export ','')).join('\n');
-async function check(slot,{logs=[],override=null,followup=false,date='2026-11-30',reminders=true,voiceSlot=false,brokenAudio=false,mediaPayloads=[],audioStatus=200,linkStatus=200,resume=null,steps=[],creatorJob=null,allowed=true}={}) {
+async function check(slot,{logs=[],override=null,followup=false,date='2026-11-30',reminders=true,voiceSlot=false,brokenAudio=false,mediaPayloads=[],audioStatus=200,linkStatus=200,resume=null,steps=[],creatorJob=null,allowed=true,localTime=null,expectedState=null}={}) {
   const sent=[], updates=[];
   const client={client_key:'client',creator_id:'trainer',phone:'fixture',completed_at:'2026-11-01',
-    voice_imessage:voiceSlot,coaching_processing_consent_at:'yes',photo_consent_at:'yes',photo_saved_at:'yes',routine_reminders:reminders,birth_date:'1990-01-01'};
+    routine_zone:localTime?'America/New_York':null,voice_imessage:voiceSlot,coaching_processing_consent_at:'yes',photo_consent_at:'yes',photo_saved_at:'yes',routine_reminders:reminders,birth_date:'1990-01-01'};
   const db={from(table){
     const q={select(){return q},eq(){return q},order(){return q},in(){return {data:logs}},
       limit(){return {data:override?[{body:override}]:[]}},update(change){updates.push(change);return q},
@@ -26,11 +26,11 @@ async function check(slot,{logs=[],override=null,followup=false,date='2026-11-30
     Deno:{env:{get:()=>undefined},serve(){}},fetch:async(url,opt)=>{mediaPayloads.push(JSON.parse(opt.body));sent.push(JSON.parse(opt.body).content);return Response.json({message_handle:'fixture'},{status:JSON.parse(opt.body).media_url?audioStatus:JSON.parse(opt.body).content==='https://example.org/progress'?linkStatus:200});}});
   vm.runInContext(stripTypeScriptTypes(source),context);
   vm.runInContext(`canSend=async()=>true; progressLink=async()=>'https://example.org/progress';
-    routineClock=()=>({day:'2026-11-30',weekday:'Monday',meal:'Dinner'});
+    routineClock=()=>({day:'2026-11-30',weekday:'Monday',meal:'Dinner',time:${JSON.stringify(localTime||'18:00')}});
     currentPlans=async()=>({meal:'Monday: Breakfast: eggs | Lunch: wrap | Snack: nuts | Dinner: beans',workout:'Monday: Rows, 3 sets'});`,context);
   await context.process(creatorJob||{id:1,job_key:'routine',kind:'reply',cursor_index:resume?1:0,messages:resume,attempts:0,client_id:'client',
     input:{routine:slot,day:date,followup,expires:new Date(Date.now()+60000).toISOString()}});
-  assert.equal(updates.at(-1).state,!allowed?'skipped':linkStatus===429?'queued':'done');
+  assert.equal(updates.at(-1).state,expectedState || (!allowed?'skipped':linkStatus===429?'queued':'done'));
   if(linkStatus===429)return updates.find(update=>update.messages?.some(x=>x.linkOnly)).messages;
   return sent;
 }
@@ -134,4 +134,11 @@ test('completed meals and a completed workout get a greeting and no repeat nudge
   assert.match(message,/checked off today’s goals/);
   assert.doesNotMatch(message,/photo|macros/);
   assert.deepEqual(await check('Dinner',{logs,followup:true}),[]);
+});
+
+
+test('queued reminders stay silent after good night and before 8 AM',async()=>{
+  for(const localTime of ['21:00','23:59','05:00','07:59']){
+    assert.deepEqual(await check('Workout',{localTime,expectedState:'queued'}),[]);
+  }
 });
