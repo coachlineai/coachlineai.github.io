@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {workoutReport,dayInLogRange,validExercises} from '../supabase/functions/coach-inbound/workout-log.ts';
-import {workoutSessions} from '../progress/workout.js';
+import {isRestDay,workoutSessions} from '../progress/workout.js';
 import {coachingNutrition,nutritionEstimate,macroTargets} from '../supabase/functions/_shared/nutrition.js';
 const day='2026-12-04';
 const noModel=()=>{throw Error('unexpected inference')};
@@ -28,6 +28,20 @@ test('dashboard totals use reported reps, apply corrections once, and separate s
   assert.deepEqual(more[0].exercises.get('squat').reps,[10,8,8,6]);
   assert.equal(second.status,'In progress');assert.equal(second.activeKcal,null);
 });
+test('planned rest is recognized without treating workout instructions as rest days',()=>{
+  for(const label of ['Rest','Rest day · light stretching','Active recovery: Walk','Recovery day','Day off'])assert.equal(isRestDay(label),true,label);
+  for(const label of ['Rest 90 seconds between sets','Strength day','Bench press'])assert.equal(isRestDay(label),false,label);
+});
+test('machine calorie photos show on session cards without marking them complete',()=>{
+  const [session]=workoutSessions([
+    {kind:'burn_estimate',day,session:'s1',kcal:160,machineCalories:true},
+    {kind:'burn_estimate',day,session:'s1',kcal:67,machineCalories:true},
+    {kind:'burn_estimate',day,session:'s1',kcal:250,machineCalories:false}
+  ],day,e=>e.day);
+  assert.equal(session.activeKcal,227);
+  assert.equal(session.status,'In progress');
+});
+
 test('Gemini gets the exact calorie and macro targets from the dashboard formula',()=>{
   const row={birth_date:'1996-02-01',completed_at:day,weight_kg:80,height_cm:180,workouts:'3–5',sex:'Male',coaching_goal:'Maintain',weekly_pace_lb:0};
   const profile={age:30,weightKg:80,heightCm:180,sex:'Male',workouts:'3–5',goal:'Maintain',losing:false};
