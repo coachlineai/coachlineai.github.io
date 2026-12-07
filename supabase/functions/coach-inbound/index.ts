@@ -31,7 +31,7 @@ async function indicate(path: string, number: string, from_number: string, optio
         'Content-Type': 'application/json',
       },
       signal: AbortSignal.timeout(1500),
-      body: JSON.stringify({ number, from_number, ...options }),
+      body: JSON.stringify({ number, from_number, ...options, ...(options?.state==='start'?{max_duration_ms:25000}:{}) }),
     });
     const result = await response.json().catch(() => null);
     const accepted = response.ok && ['OK', 'QUEUED', 'ACCEPTED', 'SENT'].includes(String(result?.status).toUpperCase());
@@ -153,8 +153,9 @@ function supportsIndicators(service: unknown) {
 Deno.serve(async req => {
   let stopTyping: (() => Promise<unknown>) | undefined;
   let sendAfter = 0;
-  async function beforeReply() {
-    const remaining = sendAfter - performance.now();
+  let pendingAcknowledge:Promise<void>|undefined;
+  async function beforeReply(minimum=typingLeadMs) {
+    const remaining = sendAfter - performance.now() - (typingLeadMs-minimum);
     if (remaining > 0) await new Promise(resolve => setTimeout(resolve, remaining));
   }
   async function acknowledge(number: string, line: string, service: unknown) {
@@ -170,8 +171,9 @@ Deno.serve(async req => {
     }
   }
   try {
-    return await handleInbound(req, acknowledge, beforeReply);
+    return await handleInbound(req, (number,line,service)=>pendingAcknowledge??=acknowledge(number,line,service), beforeReply);
   } finally {
+    await pendingAcknowledge;
     await stopTyping?.();
   }
 });
@@ -207,7 +209,7 @@ async function onboardingNudge(text:string,hip:boolean,direct:boolean){
   return [lines[acknowledgement],step,closers[ending]].filter(Boolean).join(' ');
 }
 
-async function handleInbound(req: Request, acknowledge: (number: string, line: string, service: unknown) => Promise<void>, beforeReply: () => Promise<void>) {
+async function handleInbound(req: Request, acknowledge: (number: string, line: string, service: unknown) => Promise<void>, beforeReply: (minimum?:number) => Promise<void>) {
   const receivedAt=Date.now();
   let takeoverClient:string|null=null;
   let beginPaidTyping: (() => Promise<void>) | undefined;
@@ -531,6 +533,7 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
     noticeAttempted=true;
     const current=await db.from('coach_client_intake').select('creator_takeover,coaching_paused,coaching_processing_consent_at').eq('client_key',profile.client_key).single();
     if(current.error || !current.data?.coaching_processing_consent_at || current.data.creator_takeover || current.data.coaching_paused)return;
+    if(mathiasPilot && !await read(db.rpc('claim_mathias_wait_notice',{member:profile.client_key,notice_key:'inbound:'+m.message_handle})))return;
     const message=waitNoticeCopy(hipGreeting(pilot.published_style,profile.sex),replyLanguage,voice,mathiasPilot?profile.first_name:undefined);
     await deliverCoachMessages(sender,pilot.phone_line,message,'');
   }
@@ -830,7 +833,7 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
                ? (await currentPlans(db,id)).meal : undefined;
              const offer=mealPlanOffer({caption,requestedSlot,estimate,savedPlan});
              await read(db.from('coaching_jobs').upsert({client_id:id,job_key:'meal-receipt:'+m.message_handle,kind:'reply',
-               input:{receipt,replyReceivedAt:receivedAt,waitNoticeSent:noticeAttempted,...(offer?{mealOffer:offer,mealDescription:estimate.name.trim()}:{})}},
+               input:{receipt,replyReceivedAt:receivedAt,waitNoticeSent:noticeAttempted,replyNoticeKey:'inbound:'+m.message_handle,...(offer?{mealOffer:offer,mealDescription:estimate.name.trim()}:{})}},
                {onConflict:'client_id,job_key',ignoreDuplicates:true}));
             await read(db.from('coach_phone_turns').update({state:'accepted',answer:receipt}).eq('handle',m.message_handle));
             return done();
@@ -849,15 +852,20 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
   }
   const workoutStatusAllowed=mathiasPilot && !chatOnly && !!profile.coaching_processing_consent_at;
   const isWorkoutRequest=(value:string)=>requestsWorkoutNow(value)||asksWorkoutPlanStatus(value);
+  // Only a verified, opted-in plain iMessage can restart its indicator in the worker.
+  const plainTypingAt=mathiasPilot && !media && !voiceUrl && !!caption.trim() && channel==='imessage' &&
+    !!profile.coaching_processing_consent_at ? receivedAt : undefined;
+  // Start before chat routing or a workout classifier can make the client wait.
+  if(plainTypingAt)void beginPaidTyping();
   let workoutStatus=workoutStatusAllowed && !media && !voiceUrl && isWorkoutRequest(caption);
   try {
-    const captured=!workoutStatus && !chatOnly && !voiceUrl && await captureCycle(db,client.data,caption,media,m.message_handle,loadPhoto,receivedAt,noticeAttempted,photoPilot);
+    const captured=!workoutStatus && !chatOnly && !voiceUrl && await captureCycle(db,client.data,caption,media,m.message_handle,loadPhoto,receivedAt,noticeAttempted,photoPilot,plainTypingAt);
     if(typeof captured==='string' && captured!=='achievement'){
       if(profile.coaching_processing_consent_at)await sendCoachingReply(captured,await chooseVoice());
       else await sendCoachMessages(sender,pilot.phone_line,captured,'');
       return done();
     }
-    if(captured){if(captured==='achievement' || (typeof captured==='object' && captured.reaction && supportsIndicators(m.service)))await reactToPhoto(pilot.phone_line,m.primary_message_handle||m.message_handle,m.part_index,captured==='achievement'?'🔥':captured.reaction);await beginPaidTyping();return done();}
+    if(captured){if(captured==='achievement' || (typeof captured==='object' && captured.reaction && supportsIndicators(m.service)))await reactToPhoto(pilot.phone_line,m.primary_message_handle||m.message_handle,m.part_index,captured==='achievement'?'🔥':captured.reaction);await beginPaidTyping();if(plainTypingAt)await beforeReply(850);return done();}
   } catch {return new Response(null,{status:503});}
   if(!client.data.coaching_processing_consent_at){
     await sendCoachMessages(sender,pilot.phone_line,consentCopy,'');
@@ -931,7 +939,7 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
           const existing=await read(db.from('coaching_jobs').select('state').eq('client_id',profile.client_key).eq('job_key',key).maybeSingle()).catch(()=>null);
           if(!existing){
             const queued=await db.from('coaching_jobs').upsert({client_id:profile.client_key,job_key:key,kind:'reply',
-              input:{day:clock.day,workoutOnlyNow:true,replyReceivedAt:receivedAt,waitNoticeSent:true}},
+              input:{day:clock.day,workoutOnlyNow:true,replyReceivedAt:receivedAt,waitNoticeSent:true,plainTypingAt}},
               {onConflict:'client_id,job_key',ignoreDuplicates:true});
             if(!queued.error)facts='I’ll try to send just your workout now. No need to ask again.';
           }
@@ -1026,7 +1034,7 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
         const part=structured.revisePart;
         await finishVoiceNotice?.();
         const queued=await read(db.rpc('advance_daily_coaching',{member:profile.client_key,expected:'active',next_step:part+'_pending',
-          message_key:m.message_handle,preferences:{resumeActive:true},payload:{planPart:part,revision:true,note:question,replyReceivedAt:receivedAt,waitNoticeSent:noticeAttempted}}));
+          message_key:m.message_handle,preferences:{resumeActive:true},payload:{planPart:part,revision:true,note:question,replyReceivedAt:receivedAt,waitNoticeSent:noticeAttempted,plainTypingAt,replyNoticeKey:'inbound:'+m.message_handle}}));
         if(!queued)throw Error('Plan state changed');
         if(supportsIndicators(m.service))await reactToPhoto(pilot.phone_line,m.primary_message_handle||m.message_handle,m.part_index,'👍');
         await read(turns().update({state:'accepted',answer:'Plan revision queued.'}).eq('handle',m.message_handle));

@@ -27,7 +27,7 @@ export async function currentPlans(db:Database,id:string){
   const [meal,workout,allergies]=await Promise.all(['meal','workout','allergies'].map(latest));
   return {meal,workout,allergies};
 }
-export async function generate(parts:any[],instruction:string,schema:any,weekly=false,workoutBackup=false){
+export async function generate(parts:any[],instruction:string,schema:any,weekly=false,workoutBackup=false,preferAlternate=false){
   const configured=Deno.env.get('GEMINI_MODEL')||'gemini-3.1-flash-lite';
   const fallback=configured==='gemini-3.5-flash-lite'?'gemini-3.6-flash':'gemini-3.5-flash-lite';
   const fetchModel=(name:string,timeout:number)=>fetch('https://generativelanguage.googleapis.com/v1beta/models/'+encodeURIComponent(name)+':generateContent',{
@@ -37,10 +37,10 @@ export async function generate(parts:any[],instruction:string,schema:any,weekly=
   let r:Response|null;
   if(!workoutBackup)r=await fetchModel(configured,weekly?60000:30000);
   else{
-    r=await fetchModel(configured,15000).catch(()=>null);
+    r=await fetchModel(preferAlternate?fallback:configured,15000).catch(()=>null);
     if(!r || [408,429,500,502,503,504].includes(r.status)){
       void r?.body?.cancel().catch(()=>{});
-      r=await fetchModel(fallback,15000);
+      r=await fetchModel(preferAlternate?configured:fallback,15000);
     }
   }
   if(!r || !r.ok)throw Error('Coaching model HTTP '+(r?.status||503));

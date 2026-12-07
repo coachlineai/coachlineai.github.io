@@ -75,11 +75,11 @@ export async function job(db:Database,id:string,key:string,kind:string,input:any
   await read(db.from('coaching_jobs').upsert({client_id:id,job_key:key,kind,input},{onConflict:'client_id,job_key',ignoreDuplicates:true}));
 }
 const weekMs=7*86400000;
-async function dailyConversation(db:Database,c:any,text:string,handle:string,receivedAt=Date.now(),waitNoticeSent=false){
+async function dailyConversation(db:Database,c:any,text:string,handle:string,receivedAt=Date.now(),waitNoticeSent=false,plainTypingAt?:number){
   const step=c.daily_step;
   if(!step || !text)return false;
   const advance=(next:string,preferences:any,payload:any)=>read(db.rpc('advance_daily_coaching',{
-    member:c.client_key,expected:step,next_step:next,message_key:handle,preferences,payload:{...payload,replyReceivedAt:receivedAt,waitNoticeSent}
+    member:c.client_key,expected:step,next_step:next,message_key:handle,preferences,payload:{...payload,replyReceivedAt:receivedAt,waitNoticeSent,plainTypingAt}
   }));
   const gym=await gymConversation(text,c.daily_preferences,step,generate,undefined,async()=>{
     const turns=await read(db.from('coach_phone_turns').select('question,answer').eq('creator_id',c.creator_id)
@@ -169,9 +169,9 @@ async function dailyConversation(db:Database,c:any,text:string,handle:string,rec
   return advance(step,prefs,{message:result.answer||'Tell me a little more so I can get your plan right.'});
 }
 
-export async function captureCycle(db:Database,c:any,text:string,media:string,handle:string,loadPhoto:any,receivedAt=Date.now(),waitNoticeSent=false,photoPilot=false){
+export async function captureCycle(db:Database,c:any,text:string,media:string,handle:string,loadPhoto:any,receivedAt=Date.now(),waitNoticeSent=false,photoPilot=false,plainTypingAt?:number){
   const id=c.client_key;
-  const enqueue=(key:string,kind:string,input:any)=>job(db,id,key,kind,{...input,replyReceivedAt:receivedAt,waitNoticeSent});
+  const enqueue=(key:string,kind:string,input:any)=>job(db,id,key,kind,{...input,replyReceivedAt:receivedAt,waitNoticeSent,plainTypingAt,replyNoticeKey:'inbound:'+handle});
 
   if(!media && /^coach (on|off)$/i.test(text)){
     const enabled=/on$/i.test(text);
@@ -195,7 +195,7 @@ export async function captureCycle(db:Database,c:any,text:string,media:string,ha
   if((pilot && c.photo_saved_at || photoPlans) && !media && /^(?:good\s+morning|morning|buenos d[ií]as|bonjour)(?:[, !.]+(?:coach|bro|man))?[!. 👋]*$/iu.test(text.trim())){
     const clock=routineClock(c.routine_zone);
     if(clock && Number(clock.time.slice(0,2))<12){
-      await job(db,id,'greeting:'+clock.day+':morning','reply',{boundary:'morning',day:clock.day,clientInitiated:true});
+      await job(db,id,'greeting:'+clock.day+':morning','reply',{boundary:'morning',day:clock.day,clientInitiated:true,plainTypingAt});
       return true;
     }
   }
@@ -207,7 +207,7 @@ export async function captureCycle(db:Database,c:any,text:string,media:string,ha
   }
   const legPress=(pilot||setupTracking) && !media && reportedLegPressEnergy(text,Number(c.weight_kg),modelProfile(c).age);
   if(!media && !sessionHandled && !legPress){
-    const decision=await dailyConversation(db,c,text,handle,receivedAt,waitNoticeSent);
+    const decision=await dailyConversation(db,c,text,handle,receivedAt,waitNoticeSent,plainTypingAt);
     if(decision)return decision;
   }
   if(!pilot && c.daily_step==='active' && !media && /\b(starting|beginning|first set|next set|at the gym|at my gym|about to do)\b/i.test(text)){

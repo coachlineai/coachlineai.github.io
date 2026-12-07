@@ -6,6 +6,9 @@ export function mayPairPhotoCaption(caption:string){
   if(/^(?:this (?:was|is)|that was|it was)\s+(?:my\s+)?(?:breakfast|lunch|dinner|snack)[.! ]*$/i.test(s))return true;
   if(/^(?:(?:i )?(?:only )?(?:ate|had|drank|finished)|just)\s+(?:about\s+)?(?:half|a quarter|one third|most|all)\b/i.test(s))return true;
   if(/^(?:(?:i )?(?:also )?(?:added|used|included|had|ate)|no|without|extra|only|just)\s+(?:(?:\d+|a|an|some|more|less)\s+)?(?:eggs?|dressing|sauce|oil|butter|cheese|chicken|rice|milk|veggies|sugar|syrup|cream|bread|toppings?|protein|fries)\b/i.test(s))return true;
+  // A short first-person equipment caption can arrive as a second bubble.
+  // Only the open photo-caption window can consume it; questions and active-session updates stay separate.
+  if(/^(?:btw[, ]+)?i was on (?:the |a )?(?:stair[ -]?master|stair climber|stepmill|treadmill|elliptical|stationary bike|rowing machine)(?:[,]? (?:btw|by the way))?[.! ]*$/i.test(s))return true;
   // Plain dish labels such as "chicken and rice", not unrelated open-ended questions.
   return s.length<=80 && /^(?:my\s+)?(?:grilled |baked |fried |roasted )?(?:chicken|salmon|tuna|steak|eggs?|rice|oats|pasta|salad|sandwich|burger|pizza|yogurt|fruit|veggies|vegetables|bread|oatmeal|coffee|shake|smoothie|protein shake|treadmill|stair(?:s| climber)|elliptical|leg press|lat pulldown)(?:$|[.! ]+$|\s+(?:and|with|over|on)\b[^?]{1,55}$)/i.test(s);
 }
