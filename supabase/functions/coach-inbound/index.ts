@@ -770,7 +770,11 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
   }
   try {
     const captured=!voiceUrl && await captureCycle(db,client.data,caption,media,m.message_handle,loadPhoto);
-    if(typeof captured==='string' && captured!=='achievement'){await sendCoachMessages(sender,pilot.phone_line,captured,'');return done();}
+    if(typeof captured==='string' && captured!=='achievement'){
+      if(profile.coaching_processing_consent_at)await sendCoachingReply(captured,await chooseVoice());
+      else await sendCoachMessages(sender,pilot.phone_line,captured,'');
+      return done();
+    }
     if(captured){if(captured==='achievement')await reactToPhoto(pilot.phone_line,m.primary_message_handle||m.message_handle,m.part_index,'🔥');await beginPaidTyping();return done();}
   } catch {return new Response(null,{status:503});}
   if(!client.data.coaching_processing_consent_at){
