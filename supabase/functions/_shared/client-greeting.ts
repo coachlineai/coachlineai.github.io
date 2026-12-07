@@ -42,3 +42,5 @@ export function withoutRepeatedGreeting(answer: string, period: GreetingPeriod |
   const fallback=phrases[language] || phrases.en;
   return [fallback,rest].filter(Boolean).join(' ');
 }
+
+export const morningPlanQuestion='Do today’s workout and meal plan work for you? What would you like to change?';

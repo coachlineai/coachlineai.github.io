@@ -34,3 +34,12 @@ export function dayInLogRange(day:string,today:string) {
   const stamp=Date.parse(day+'T12:00:00Z');
   return /^\d{4}-\d{2}-\d{2}$/.test(day) && Number.isFinite(stamp) && new Date(stamp).toISOString().slice(0,10)===day && day<=today && Date.parse(today+'T12:00:00Z')-stamp<=90*86400000;
 }
+
+// Use the existing moderate resistance-training estimate only for a reported, timed bout.
+export function reportedLegPressEnergy(text:string,weightKg:number,age:number|null){
+  if(!age || age<19 || age>=60 || !Number.isFinite(weightKg) || weightKg<=0)return null;
+  const report=text.trim().match(/^(?:i (?:just )?)?(?:did|finished|completed) (?:the )?(?:leg press(?:es)? (?:for )?(\d{1,3}) (?:minutes?|mins?)|(\d{1,3}) (?:minutes?|mins?) (?:of |on (?:the )?)?leg press(?:es)?)[.! ]*$/i);
+  const minutes=Number(report?.[1]||report?.[2]);
+  if(!minutes || minutes>120)return null;
+  return {minutes,kcal:Math.round((3.5-1)*weightKg*minutes/60)};
+}
