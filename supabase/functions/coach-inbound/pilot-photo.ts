@@ -1,5 +1,7 @@
+import {explicitSeparateWorkout} from './workout-burn-history.ts';
 export function mayPairPhotoCaption(caption:string){
   const s=caption.trim();
+  if(explicitSeparateWorkout(s))return true;
   // Deliberately exclude short answers, greetings, plan commands and unrelated text.
   if(!s || s.length>300 || /^(?:stop|help|coach\s+(?:on|off)|voice\s+(?:on|yes|off)|photos\s+off|ready|progress|check[ -]?in|front|back|side|workout done|my plan|dashboard|calendar|good\s+(?:morning|afternoon|night)|new workout|swap|change my)\b/i.test(s))return false;
   if(/\b(?:that (?:photo|pic|picture)|(?:photo|pic|picture) (?:above|i sent)|pictured|(?:my|for) (?:breakfast|lunch|dinner|snack)|(?:half(?: an?)?|one|two|three|\d+) (?:servings?|scoops?|cups?|ounces?|oz|grams?|g|pieces?|slices?)|what (?:machine|exercise) is this|(?:log|add) (?:this|it|meal|drink)|how many calories (?:is|in) (?:this|that))\b/i.test(s))return true;

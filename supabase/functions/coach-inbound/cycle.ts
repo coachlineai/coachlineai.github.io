@@ -1,3 +1,4 @@
+import {explicitSeparateWorkout} from './workout-burn-history.ts';
 import {pilotExerciseShort} from './pilot-photo.ts';
 import {exerciseDemos} from './visuals.ts';
 import {morningPlanQuestion} from '../_shared/client-greeting.ts';
@@ -242,7 +243,8 @@ export async function captureCycle(db:Database,c:any,text:string,media:string,ha
     return true;
   }
   let reportedSession:string|null=null, reportDay=day, reportReply='';
-  if(canTrack && text && (!media || !/^(?:log meal|log drink|progress|burn|check[ -]?in)\b/i.test(text))){
+  const separatePhotoSession=photoPilot && !!media && explicitSeparateWorkout(text);
+  if(canTrack && !separatePhotoSession && text && (!media || !/^(?:log meal|log drink|progress|burn|check[ -]?in)\b/i.test(text))){
     const report=await workoutReport(text,day,generate);
     if(report){
       let message:string;
@@ -312,7 +314,7 @@ export async function captureCycle(db:Database,c:any,text:string,media:string,ha
       if((snapCaption||reportedSession) && !snap && !burn){await enqueue('snap-reply:'+handle,'reply',{message:reportReply+'I couldn’t identify a workout snap in that image. Send a session photo or your workout summary.'});return true;}
     }
     if(reportedSession){evidenceDay=reportDay;sessionHint=reportedSession;}
-    else if((snap||burn) && pending && last.workout_date){
+    else if((snap||burn) && !separatePhotoSession && pending && last.workout_date){
       evidenceDay=last.workout_date;sessionHint=last.workout_session;
     }
   }
@@ -344,7 +346,7 @@ export async function captureCycle(db:Database,c:any,text:string,media:string,ha
   if(canTrack && (snap||burn)){
     if(c.daily_step==='active')await read(db.rpc('exercise_check_timer',{member:id,msg:handle,movement:null,minutes:0}));
     const key=type+'-file:'+hash;
-    const session=await record(key,evidenceDay,snap?'workout_snap':'burn_file',snap?'Workout snap received.':'Workout tracker screenshot received.',[],path,false,sessionHint);
+    const session=await record(key,evidenceDay,snap?'workout_snap':'burn_file',snap?'Workout snap received.':'Workout tracker screenshot received.',[],path,separatePhotoSession,sessionHint);
     if(burn)await enqueue('burn:'+hash,'read_burn',{asset:path,hash,day:evidenceDay,session,photoPilot});
     else {
       const stableShort=pilotExerciseShort(photoExercise) || (exerciseDemos[photoExercise]?.startsWith('https://www.youtube.com/shorts/') ? exerciseDemos[photoExercise] : '');
