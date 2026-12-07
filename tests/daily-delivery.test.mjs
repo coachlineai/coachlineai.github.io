@@ -8,20 +8,20 @@ import {spokenReply,voiceLinks} from '../supabase/functions/_shared/reply-speech
 const source = ['../_shared/personality.ts','cycle.ts','trainer.ts','index.ts'].map(name =>
   readFileSync(new URL('../supabase/functions/coaching-worker/'+name,import.meta.url),'utf8')
     .replace(/^import .*;$/gm,'').replaceAll('export ','')).join('\n');
-async function check(slot,{logs=[],override=null,followup=false,date='2026-11-30',reminders=true,voiceSlot=false,brokenAudio=false,mediaPayloads=[],audioStatus=200,linkStatus=200,resume=null,steps=[],creatorJob=null,allowed=true,localTime=null,expectedState=null}={}) {
+async function check(slot,{logs=[],override=null,followup=false,date='2026-11-30',reminders=true,voiceSlot=false,brokenAudio=false,mediaPayloads=[],audioStatus=200,linkStatus=200,resume=null,steps=[],creatorJob=null,allowed=true,localTime=null,expectedState=null,missingViews=null,expectedSpeech=/Rows/}={}) {
   const sent=[], updates=[];
   const client={client_key:'client',creator_id:'trainer',phone:'fixture',completed_at:'2026-11-01',
-    routine_zone:localTime?'America/New_York':null,voice_imessage:voiceSlot,coaching_processing_consent_at:'yes',photo_consent_at:'yes',photo_saved_at:'yes',routine_reminders:reminders,birth_date:'1990-01-01'};
+    routine_zone:localTime?'America/New_York':null,voice_imessage:voiceSlot,coaching_processing_consent_at:'yes',photo_consent_at:'yes',photo_saved_at:missingViews?null:'yes',routine_reminders:reminders,birth_date:'1990-01-01'};
   const db={from(table){
     const q={select(){return q},eq(){return q},order(){return q},in(){return {data:logs}},
       limit(){return {data:override?[{body:override}]:[]}},update(change){updates.push(change);return q},
       single(){return {data:table==='coach_client_intake'?client:{phone_line:'fixture'}}}};
     return q;
-  },rpc(name,args){if(name==='client_elevenlabs_voice')return {data:'creator-voice'};if(name==='creator_delivery_allowed')return {data:allowed};if(name==='coaching_delivery_step')steps.push(args.idx);return {data:null}}};
+  },rpc(name,args){if(name==='required_starting_views')return {data:missingViews};if(name==='client_elevenlabs_voice')return {data:'creator-voice'};if(name==='creator_delivery_allowed')return {data:allowed};if(name==='coaching_delivery_step')steps.push(args.idx);return {data:null}}};
   const context=vm.createContext({spokenReply,voiceLinks,selectReplyVoice:async(_db,client,owner,service,key)=>{
     assert.deepEqual([client,owner,service,key],['client','trainer','imessage','job:1:0']);return 'creator-voice';
   },prepareVoiceNote:async(_db,client,owner,voice,words)=>{
-    assert.equal(voice,'creator-voice');assert.match(words,/Rows/);return brokenAudio?null:'https://example.invalid/AudioMessage.caf';
+    assert.equal(voice,'creator-voice');assert.match(words,expectedSpeech);return brokenAudio?null:'https://example.invalid/AudioMessage.caf';
   },Buffer,URL,Response,AbortSignal,console,createClient:()=>db,
     Deno:{env:{get:()=>undefined},serve(){}},fetch:async(url,opt)=>{mediaPayloads.push(JSON.parse(opt.body));sent.push(JSON.parse(opt.body).content);return Response.json({message_handle:'fixture'},{status:JSON.parse(opt.body).media_url?audioStatus:JSON.parse(opt.body).content==='https://example.org/progress'?linkStatus:200});}});
   vm.runInContext(stripTypeScriptTypes(source),context);
@@ -141,4 +141,13 @@ test('queued reminders stay silent after good night and before 8 AM',async()=>{
   for(const localTime of ['21:00','23:59','05:00','07:59']){
     assert.deepEqual(await check('Workout',{localTime,expectedState:'queued'}),[]);
   }
+});
+
+
+test('morning greeting speaks the missing view and keeps it in the text fallback',async()=>{
+  const creatorJob={id:1,job_key:'greeting',kind:'reply',cursor_index:0,client_id:'client',input:{boundary:'morning',day:'2026-11-30',message:'Good morning!'}};
+  const opts={creatorJob,localTime:'08:00',missingViews:['side'],voiceSlot:true,expectedSpeech:/Good morning!.*side starting photo/};
+  assert.deepEqual(await check('',opts),[undefined]);
+  assert.deepEqual(await check('',{...opts,brokenAudio:true}),['Good morning! I’m still missing your side starting photo.']);
+  assert.deepEqual(await check('',{...opts,voiceSlot:false,missingViews:null}),['Good morning!']);
 });

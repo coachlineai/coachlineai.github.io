@@ -329,7 +329,7 @@ async function process(j:any){
       }catch{console.warn('Starter typing indicator unavailable');}
     }
     let batch:Message[];
-    if(boundary)batch=[{kind:'coach',body:j.input.message,textOnly:true}];
+    if(boundary)batch=[{kind:'coach',body:j.input.message}];
     else if(j.messages)batch=j.messages;
     else if(c.daily_step==='allergies' && j.job_key==='starter'){batch=await messages({...j,input:{allergyPrompt:true}},c,coach.published_style);}
     else if(introduction || invitation){
@@ -351,7 +351,7 @@ async function process(j:any){
     // Attach one private dashboard per coaching batch, including the first photo request.
     if(j.kind!=='creator_message' && !j.input?.linkOnly){
       const last=batch.filter(message=>!message.saveOnly && !message.linkOnly && !message.hostedMedia).at(-1);
-      if(last && last.kind!=='dashboard')last.withDashboard=true;
+      if(!boundary && last && last.kind!=='dashboard')last.withDashboard=true;
     }
     if(!j.messages){
       const last=batch.at(-1);
@@ -381,6 +381,17 @@ async function process(j:any){
       if(['meal','workout'].includes(batch[i].kind))content=batch[i].body.replace(/^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday):\s*/gm,'\n$1\n').replace(/ *\| */g,'\n').trim();
       if(batch[i].kind==='meal')content='🍽️ Meal plan\n\n'+content;
       if(batch[i].kind==='workout')content='💪 Workout plan\n\n'+content;
+      if(boundary && i===0 && !batch[i].linkOnly && needsPhoto && c.coaching_processing_consent_at && (c.photo_consent_at || c.photo_skipped_at)){
+        const {data,error}=await db.rpc('required_starting_views',{client:c.client_key});
+        if(!error && Array.isArray(data)){
+          const views=['front','back','side'].filter(view=>data.includes(view));
+          if(data.includes('permission'))content+=' Text READY when you want to review the starting-photo permission.';
+          else if(views.length){
+            const list=new Intl.ListFormat('en',{style:'long',type:'conjunction'}).format(views);
+            content+=' I’m still missing your '+list+' starting '+(views.length===1?'photo.':'photos.');
+          }
+        }
+      }
       const speech=!batch[i].textOnly && !['workout','meal'].includes(batch[i].kind) && !batch[i].hostedMedia && !j.input?.manual && !batch[i].linkOnly && c.voice_imessage && batch[i].kind!=='dashboard' ? spokenReply(content,Infinity) : null;
       const voiceTurn=j.input?.voiceTurn;
       const eventKey=voiceTurn?'chat:'+voiceTurn:'job:'+j.id+':'+i;
