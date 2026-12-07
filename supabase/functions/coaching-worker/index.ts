@@ -277,7 +277,7 @@ async function process(j:any){
           const turns=await read(db.from('coach_phone_turns').select('received_at').eq('creator_id',c.creator_id).eq('client_phone',c.phone).order('received_at',{ascending:false}).limit(1));
           const last=Date.parse(turns[0]?.received_at);
           if(last && Date.now()-last>3600000 && hipGreeting(coach.published_style)){
-            j.input.message='Whassup! '+pick(['Did the couch recruit you as its personal trainer? 😂','You and that snooze button training doubles today? 😂','Did your sneakers put in for vacation? 😂'])+' '+j.input.message;
+            j.input.message='Whassup! '+pick(['Get your ass up, let’s work! 😂','What are you doing, sleeping? Let’s goooo! 😂','Come on, that couch has had you long enough. Let’s work!'])+' '+j.input.message;
           }
         }else j.input.message=greeting+' '+j.input.message;
       }
