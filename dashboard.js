@@ -11,6 +11,14 @@ import { showClients } from './clients.js?v=report-4';
 const $=s=>document.querySelector(s);let user,page,profile;
 function node(tag,text){const n=document.createElement(tag);n.textContent=text;return n;}
 import {openHub} from './creator-hub.js?v=workspace-3';
+async function refreshWorkouts(){
+  if(!profile || document.hidden || $('#home-view').hidden)return;
+  const {data,error}=await db.rpc('creator_working_out');
+  const button=$('#live-workouts');
+  button.hidden=!!error;
+  if(!error)button.textContent='🔥 '+data+(Number(data)===1?' client working out':' clients working out');
+}
+setInterval(refreshWorkouts,60000);
 function routeDashboard() {
   if (!profile) return;
   const route = location.hash.split('/')[0].slice(1);
@@ -26,6 +34,7 @@ function routeDashboard() {
   const active = view === 'home' ? $('[data-home]') : $('#sidebar [data-open="' + title + '"]');
   active.setAttribute('aria-current','page');
   openHub(view);
+  if(view==='home')void refreshWorkouts();
   if (view === 'settings') showSettingsTab(location.hash.split('/')[1]);
   if (view === 'clients') showClients(user.id);
   document.body.classList.remove('menu-open');

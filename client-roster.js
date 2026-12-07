@@ -59,7 +59,7 @@ export async function liveRoster(owner,preview){
     const activity=c.report?`${label(c.report.status)}<small>${label(new Date(c.report.reported_at).toLocaleString())}</small>`:'—';
     const photo=c.photo==='Received'?`<button data-photo="${label(c.id)}">View photo</button>`:label(c.photo||'—');
     return cell('Coaching goal',label(c.mission||'—')+'<small>'+label(c.goal)+'</small>')+
-      cell('Latest activity',activity+(c.onboarding_completed_at?`<small><button data-feed="${label(c.id)}">View activity</button></small>`:''))+cell('Payment',c.payment?`<span class="payment-tag ${tone}" title="${label(c.payment)}">${label(statusText)}</span>${plan}`:'—')+
+      cell('Latest activity',activity+(c.energy?.burned!=null?'<small>🔥 '+label(c.energy.burned)+' kcal burned today'+(c.energy.estimated?' · estimated':'')+'</small>':'')+(c.onboarding_completed_at?`<small><button data-feed="${label(c.id)}">View activity</button></small>`:''))+cell('Payment',c.payment?`<span class="payment-tag ${tone}" title="${label(c.payment)}">${label(statusText)}</span>${plan}`:'—')+
       cell('Before photos',photo)+cell('Onboarding',pdf);
   }
   function nutritionCells(c){

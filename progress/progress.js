@@ -64,7 +64,9 @@ function routine(view,day,scope='All'){
   return weekly.split('\n').find(x=>x.trim().toLowerCase().startsWith(prefix.toLowerCase()))?.trim().slice(prefix.length).trim()||'';
  }
  const meal=dayPlan('meal');
- const workout=rows('workout_schedule',day).at(-1)?.body||dayPlan('workout');
+ const scheduled=rows('workout_schedule',day).at(-1);
+ const workout=scheduled?.body||dayPlan('workout');
+ const sessionChecklist=scheduled?.session && /^(?:✅|⌛️)/u.test(workout);
  if(day===today()&&tab==='Today'){
   const settings=el(box,'details');el(settings,'summary','Daily text reminders');el(settings,'p','Breakfast at 8 AM, lunch at noon, snack at 3 PM, dinner at 6 PM, and a workout check at 8 PM in your local time.');
   btn(settings,data.reminders?'Turn reminders off':'Turn reminders on',async e=>{
@@ -78,7 +80,7 @@ function routine(view,day,scope='All'){
  const feedback=el(box,'p','','muted');feedback.setAttribute('role','status');
  function task(label,detail,checked){
   const row=el(box,'div',null,'routine-row');
-  const copy=el(row,'div');el(copy,'strong',label);if(detail)el(copy,'small',detail);
+  const copy=el(row,'div');el(copy,'strong',label);if(detail)for(const line of detail.split('\n'))el(copy,'small',line);
   if(label!=='Workout'){
     const status=el(row,'span',checked?'✓ Logged':'—','muted');
     status.setAttribute('aria-label',checked?label+' logged':label+' not logged');
@@ -88,7 +90,7 @@ function routine(view,day,scope='All'){
    button.disabled=true;
    try{
     if(preview)data.events.push({kind:label==='Workout'?'workout_done':'meal_done',at:new Date().toISOString(),day,body:label});
-    else if(!await rpc('check_client_task',{day,task:label}))throw Error();
+    else if(!(sessionChecklist && label==='Workout'?await rpc('finish_live_workout',{session:scheduled.session}):await rpc('check_client_task',{day,task:label})))throw Error();
     if(preview)render();else await refresh();
    }catch{feedback.textContent='Couldn’t save that check. Try again.';button.disabled=false;}
   });
@@ -100,7 +102,7 @@ function routine(view,day,scope='All'){
   task(slot,period+(item?' · '+item.slice(slot.length+1).trim():''),rows('meal_done',day).some(e=>e.body===slot)||rows('meal_log',day).some(e=>e.macros?.slot===slot));
  }
  if(scope!=='Meals'){
-  const checked=rows('workout_done',day).length>0||rows('burn',day).length>0;
+  const checked=sessionChecklist?rows('workout_done',day).some(e=>e.session===scheduled.session):rows('workout_done',day).length>0||rows('burn',day).length>0;
   const restDay=/^rest\b/i.test(workout||'');
   if(restDay)el(box,'p',workout);
   else if(workout||checked)task('Workout',[data.trainingTime,workout].filter(Boolean).join(' · '),checked);
