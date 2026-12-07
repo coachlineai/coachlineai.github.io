@@ -8,6 +8,7 @@ export function modelProfile(row:any){
   const today=new Date().toISOString().slice(0,10);
   const age=birth_date?Number(today.slice(0,4))-Number(birth_date.slice(0,4))-Number(today.slice(5)<birth_date.slice(5)):null;
   if(age===null || age<18)for(const k of ['target_weight_kg','weekly_pace_lb','weight_kg','height_cm'])delete answers[k];
+  if(answers.daily_preferences){const {gymLookup,...preferences}=answers.daily_preferences;answers.daily_preferences=preferences;}
   return {...answers,age,...(age!==null && age>=18 && row.weight_kg && row.height_cm ? {dashboardTargets:coachingNutrition(row)} : {})};
 }
 export function routineClock(zone: string | null, now = new Date()) {
@@ -26,13 +27,23 @@ export async function currentPlans(db:Database,id:string){
   const [meal,workout,allergies]=await Promise.all(['meal','workout','allergies'].map(latest));
   return {meal,workout,allergies};
 }
-export async function generate(parts:any[],instruction:string,schema:any){
-  const model=encodeURIComponent(Deno.env.get('GEMINI_MODEL')||'gemini-3.1-flash-lite');
-  const r=await fetch('https://generativelanguage.googleapis.com/v1beta/models/'+model+':generateContent',{
+export async function generate(parts:any[],instruction:string,schema:any,weekly=false,workoutBackup=false){
+  const configured=Deno.env.get('GEMINI_MODEL')||'gemini-3.1-flash-lite';
+  const fallback=configured==='gemini-3.5-flash-lite'?'gemini-3.6-flash':'gemini-3.5-flash-lite';
+  const fetchModel=(name:string,timeout:number)=>fetch('https://generativelanguage.googleapis.com/v1beta/models/'+encodeURIComponent(name)+':generateContent',{
     method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':Deno.env.get('GEMINI_API_KEY')!},
-    signal:AbortSignal.timeout(30000),body:JSON.stringify({systemInstruction:{parts:[{text:instruction}]},contents:[{role:'user',parts}],
-    generationConfig:{responseMimeType:'application/json',responseSchema:schema,maxOutputTokens:3200}})});
-  if(!r.ok)throw Error('Coaching model unavailable');
+    signal:AbortSignal.timeout(timeout),body:JSON.stringify({systemInstruction:{parts:[{text:instruction}]},contents:[{role:'user',parts}],
+    generationConfig:{responseMimeType:'application/json',responseSchema:schema,maxOutputTokens:weekly?8192:3200}})});
+  let r:Response|null;
+  if(!workoutBackup)r=await fetchModel(configured,weekly?60000:30000);
+  else{
+    r=await fetchModel(configured,15000).catch(()=>null);
+    if(!r || [408,429,500,502,503,504].includes(r.status)){
+      void r?.body?.cancel().catch(()=>{});
+      r=await fetchModel(fallback,15000);
+    }
+  }
+  if(!r || !r.ok)throw Error('Coaching model HTTP '+(r?.status||503));
   const candidate=(await r.json()).candidates?.[0];
   if(candidate?.finishReason!=='STOP')throw Error('Incomplete coaching response');
   return JSON.parse(candidate.content.parts.filter((x:any)=>!x.thought).map((x:any)=>x.text||'').join(''));

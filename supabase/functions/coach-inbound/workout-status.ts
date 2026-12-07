@@ -10,6 +10,13 @@ export function asksWorkoutPlanStatus(value:string){
     || /^(?:i (?:already )?(?:got|received)|you (?:already )?sent)\b.*\b(?:meal|nutrition) plan\b.*\b(?:but|where|when|still|no)\b/.test(text);
 }
 
+export function requestsWorkoutNow(value:string){
+  const text=value.toLowerCase().replace(/[’‘]/g,"'").replace(/\s+/g,' ').trim();
+  return /^(?:(?:hey(?: coach)?[, ]+|please\s+|can you\s+|could you\s+))*(?:(?:send|text|give|show)(?: me)?|i (?:want|need)) (?:today's |my |the )?(?:workout|training)(?: plan)?(?: for today)?(?: right now| now| please)?[.!?]*$/.test(text);
+}
+export function canStartWorkoutNow(facts:string){
+  return !/already sent|can't confirm whether|can’t confirm whether|queued|waiting to be sent|local time zone/i.test(facts);
+}
 // Gemini chooses phrasing, while the allowed versions all preserve the server-verified facts.
 export async function styleWorkoutStatus(status:string,style:string,generate:(parts:any[],instruction:string,schema:any,timeout:number)=>Promise<any>){
   const openers=['I got you.', 'Quick update.', 'Here’s where we’re at.', 'Let me catch you up.', 'Real quick.'];
@@ -42,7 +49,7 @@ export function workoutPlanStatusReply(jobs:Job[],savedWorkout:string,scheduledA
     return 'I already sent today’s workout plan as a separate text.';
   }
   if(jobs.some(job=>['sending','review'].includes(job.state) && isWorkout(messages(job)[cursor(job)]))){
-    return 'I can’t confirm whether today’s workout text reached you yet.';
+    return 'I can’t confirm whether today’s workout text reached you yet. I won’t send a duplicate while I’m checking.';
   }
   const pending=jobs.find(job=>['queued','working','sending'].includes(job.state) &&
     (messages(job).slice(cursor(job)).some(isWorkout) || !messages(job).length && !job.input?.dailyPlanErrors?.workout));
@@ -56,9 +63,9 @@ export function workoutPlanStatusReply(jobs:Job[],savedWorkout:string,scheduledA
   if(savedWorkout)
     return 'Today’s workout is on your dashboard. I can’t confirm that it was sent by text.';
   if(jobs.some(job=>job.input?.dailyPlanErrors?.workout)){
-    return 'I hit a snag making today’s workout plan, so it hasn’t been sent. I don’t have a confirmed send time yet.';
+    return 'I ran into a snag building today’s workout. It hasn’t gone out yet.';
   }
-  return 'I don’t have a workout plan ready for today, and I don’t have a confirmed send time yet.';
+  return 'Today’s workout isn’t ready yet.';
 }
 export async function lookupWorkoutPlanStatus(db:any,id:string,zone:string|null,now=new Date()){
   const clock=routineClock(zone,now);

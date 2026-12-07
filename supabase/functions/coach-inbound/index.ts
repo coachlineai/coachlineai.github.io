@@ -1,4 +1,4 @@
-import {asksWorkoutPlanStatus,lookupWorkoutPlanStatus,styleWorkoutStatus} from './workout-status.ts';
+import {asksWorkoutPlanStatus,lookupWorkoutPlanStatus,styleWorkoutStatus,requestsWorkoutNow,canStartWorkoutNow} from './workout-status.ts';
 import {replyWithin} from '../_shared/reply-budget.ts';
 import {mayPairPhotoCaption,mealPlanOffer,validMealEstimate,mealLogKey,pilotExerciseShort,eligibleMathiasPhoto} from './pilot-photo.ts';
 import {clientGreeting,greetingCoaching,withoutRepeatedGreeting} from '../_shared/client-greeting.ts';
@@ -848,7 +848,8 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
     return done();
   }
   const workoutStatusAllowed=mathiasPilot && !chatOnly && !!profile.coaching_processing_consent_at;
-  let workoutStatus=workoutStatusAllowed && !media && !voiceUrl && asksWorkoutPlanStatus(caption);
+  const isWorkoutRequest=(value:string)=>requestsWorkoutNow(value)||asksWorkoutPlanStatus(value);
+  let workoutStatus=workoutStatusAllowed && !media && !voiceUrl && isWorkoutRequest(caption);
   try {
     const captured=!workoutStatus && !chatOnly && !voiceUrl && await captureCycle(db,client.data,caption,media,m.message_handle,loadPhoto,receivedAt,noticeAttempted,photoPilot);
     if(typeof captured==='string' && captured!=='achievement'){
@@ -904,7 +905,7 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
       // Consent and messaging preferences require the client to type the command themselves.
       const command=transcript.replace(/[.!?]+$/,'').trim().toUpperCase();
       const typedOnly=/^(?:COACH (?:ON|OFF)|VOICE OFF|PHOTOS OFF|STOP|STOPALL|UNSUBSCRIBE|CANCEL|END|QUIT|START|HELP)$/.test(command);
-      workoutStatus=workoutStatusAllowed && asksWorkoutPlanStatus(transcript);
+      workoutStatus=workoutStatusAllowed && isWorkoutRequest(transcript);
       const captured=/^VOICE (?:ON|YES)$/.test(command)?'Your coach’s reply format applies automatically. Send your coaching question here.':
         typedOnly?'To use that command, type '+command+' in this conversation.':
         !workoutStatus && !chatOnly && await captureCycle(db,client.data,question,'',m.message_handle,loadPhoto,receivedAt,noticeAttempted);
@@ -920,8 +921,23 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
       startVoiceNotice(replyVoice);
     }
     if(workoutStatus){
-      const facts=await lookupWorkoutPlanStatus(db,profile.client_key,profile.routine_zone)
-        .catch(()=> 'I couldn’t check your workout plan status right now. No confirmed send time yet.');
+      let facts=await lookupWorkoutPlanStatus(db,profile.client_key,profile.routine_zone).catch(()=>null);
+      if(facts && canStartWorkoutNow(facts)){
+        const clock=routineClock(profile.routine_zone);
+        const eligible=clock && !!profile.completed_at && (profile.daily_step==='active' && !!profile.photo_saved_at ||
+          await read(db.rpc('workout_pilot_enabled',{member:profile.client_key})).catch(()=>false));
+        if(clock && eligible){
+          const key='daily-plans:'+clock.day+':workout-now';
+          const existing=await read(db.from('coaching_jobs').select('state').eq('client_id',profile.client_key).eq('job_key',key).maybeSingle()).catch(()=>null);
+          if(!existing){
+            const queued=await db.from('coaching_jobs').upsert({client_id:profile.client_key,job_key:key,kind:'reply',
+              input:{day:clock.day,workoutOnlyNow:true,replyReceivedAt:receivedAt,waitNoticeSent:true}},
+              {onConflict:'client_id,job_key',ignoreDuplicates:true});
+            if(!queued.error)facts='I’ll try to send just your workout now. No need to ask again.';
+          }
+        }
+      }
+      facts??='I couldn’t check your workout right now.';
       const answer=await replyWithin(()=>styleWorkoutStatus(facts,trainerInstructions(pilot.published_style,profile.sex),generate),2200)
         ?? ('Quick update. '+facts);
       generatedLanguage='en';
