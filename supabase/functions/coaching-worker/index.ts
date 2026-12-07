@@ -1,6 +1,6 @@
 import {prepareVoiceNote,selectReplyVoice} from '../coach-inbound/voice-note.ts';
 import {spokenReply,voiceLinks} from '../_shared/reply-speech.ts';
-import {hipGreeting,reminderPreferences,repeatOpenerInstruction,addReminderOpener} from '../_shared/personality.ts';
+import {hipGreeting,reminderPreferences} from '../_shared/personality.ts';
 import {Buffer} from 'node:buffer';
 import {createClient} from 'npm:@supabase/supabase-js@2.49.8';
 import {activity,currentPlans,routineClock,generate,modelProfile,profileFields,photoPermissionLink,read} from './cycle.ts';
@@ -139,17 +139,6 @@ async function messages(j:any,c:any,style:any){
     const receipt=text && j.input.reportedWin?String(j.input.message||'').split(/ (?:Send a workout snap|For strength work,|Tell me when the whole session is done)/)[0]:j.input.message;
     return [say('coach',[text,receipt].filter(Boolean).join(' '))];
   }
-  if(j.input?.routine && j.input.followup && hipGreeting(style)){
-    const previous=await history();
-    const {address}=reminderPreferences(c.sex,previous);
-    const instruction=repeatOpenerInstruction(style,address);
-    let lead='';
-    try{
-      const result=await generate([{text:j.input.message}],instruction+' Return only the short opener in the message field.',schema({message:textField}));
-      lead=result.message;
-    }catch{/* A wording failure should never block a due reminder. */}
-    return [say('coach',addReminderOpener(j.input.message,lead,address,previous.map((t:any)=>t.answer||'')))];
-  }
   if(j.kind==='read_burn')return await readBurn(j,c);
   if(j.kind==='reply')return j.input.dashboard?[]:[say('coach',j.input.message)];
   if(j.kind==='friday'){
@@ -238,33 +227,59 @@ async function process(j:any){
       const clock=routineClock(c.routine_zone),slot=j.input.routine,day=j.input.day;
       const finish=()=>update({state:'done',lease:null});
       if(!c.routine_reminders || clock?.day!==day || Date.parse(j.input.expires)<=Date.now()){await finish();return;}
-      const trainingPlan=slot==='Training plan';
-      const workout=slot==='Workout'||trainingPlan;
-      const logged=await read(db.from('client_activity').select('body,kind,meal_nutrients,exercise_sets').eq('client_id',c.client_key).eq('workout_date',day).in('kind',workout?['workout_done','workout_snap','workout_details','burn']:['meal_done','meal_log']));
-      const hasEvidence=logged.some((e:any)=>workout?e.kind==='burn':e.kind==='meal_log'&&e.meal_nutrients?.slot===slot);
-      const reported=logged.some((e:any)=>workout?e.kind==='workout_done':e.kind==='meal_done'&&e.body===slot);
-      if(!trainingPlan && ((!workout && hasEvidence) || reported && !j.input.followup)){await finish();return;}
+      const hour=Number(clock!.time?.slice(0,2) ?? 12);
+      const period=hour<12?'morning':hour<18?'afternoon':'night';
+      const dayIndex=Math.floor(Date.parse(day+'T00:00:00Z')/86400000);
+      const pick=(variants:string[])=>variants[dayIndex%variants.length];
+      const greeting=period==='morning'?pick(['Rise and grind! Let’s goooo!','Morning, champ! New day, fresh start.','Good morning! Let’s bring that energy.']):
+        period==='afternoon'?pick(['Good afternoon, champ!','Whassup! Hope your afternoon’s treating you right.','Afternoon, superstar!']):
+        pick(['Hope you’re having a good night!','Evening, champ!','Whassup! How’s your evening going?']);
       const plans=await currentPlans(db,c.client_key);
-      const line=(workout?plans.workout:plans.meal).split('\n').find((s:string)=>s.startsWith(clock!.weekday+':'))?.split(':').slice(1).join(':').trim();
-      const moved=workout?await read(db.from('client_activity').select('body').eq('client_id',c.client_key).eq('workout_date',day).eq('kind','workout_schedule').order('id',{ascending:false}).limit(1)):[];
-      const session=moved[0]?.body||line;
-      if(trainingPlan){
-        if(!session || (j.job_key.startsWith('training-time:') && /^rest\b/i.test(session))){await finish();return;}
-        j.input.message='Your training plan for today: '+session;
-      }else if(workout){
-        if(!session||/^rest\b/i.test(session)){await finish();return;}
-        const missing=[];
-        if(!logged.some((e:any)=>e.kind==='workout_snap'))missing.push('a workout snap');
-        if(!logged.some((e:any)=>e.exercise_sets?.length) && !/walk|cardio|jog|run|swim|cycl|yoga|stretch/i.test(session))missing.push('your actual exercises and reps per set');
-        if(!hasEvidence)missing.push('your Apple Watch or fitness-app summary showing active calories, if you track them');
-        if((reported||hasEvidence) && !missing.length){await finish();return;}
-        j.input.message=(reported||hasEvidence?'Workout logged.':j.input.followup?'How did today’s workout go? '+session:'Today’s workout: '+session)+
-          (missing.length?' Send '+missing.join(', ')+'.':'')+((reported||hasEvidence)?'':' Tell me if you skip it or need a rest day.');
+      const todayLine=(plan:string)=>plan.split('\n').find(line=>line.startsWith(clock!.weekday+':'))?.split(':').slice(1).join(':').trim()||'';
+      const meals=Array.from(todayLine(plans.meal).matchAll(/(?:^|\|)\s*(Breakfast|Lunch|Snack|Dinner)\s*:/gi),m=>m[1].toLowerCase());
+      const daily=await read(db.from('client_activity').select('body,kind,meal_nutrients').eq('client_id',c.client_key).eq('workout_date',day).in('kind',['meal_done','meal_log','workout_done','workout_schedule']));
+      const completedMeals=new Set(daily.map((e:any)=>String(e.kind==='meal_done'?e.body:e.meal_nutrients?.slot||'').toLowerCase()));
+      const workoutPlan=todayLine(plans.workout);
+      const schedule=await read(db.from('client_activity').select('body').eq('client_id',c.client_key).eq('workout_date',day).eq('kind','workout_schedule').order('id',{ascending:false}).limit(1));
+      const allDone=meals.length>0 && meals.every(meal=>completedMeals.has(meal)) && (daily.some((e:any)=>e.kind==='workout_done') || /^rest\b/i.test(schedule[0]?.body||workoutPlan));
+      if(allDone){
+        if(j.input.followup || !(['Breakfast','Lunch','Dinner'].includes(slot) || slot==='Training plan' && hour<8)){await finish();return;}
+        j.input.message=greeting+' You’ve checked off today’s goals. Enjoy the rest of your '+period+'!';
       }else{
-        const dish=line?.split('|').map((s:string)=>s.trim()).find((s:string)=>s.toLowerCase().startsWith(slot.toLowerCase()+':'))?.slice(slot.length+1).trim();
-        if(!dish || slot==='Breakfast' && clock!.meal!=='Breakfast'){await finish();return;}
-        j.input.message=(reported?slot+' marked complete':slot+(j.input.followup?' follow-up':' check-in'))+(dish?' · '+dish:'')+
-          (slot==='Breakfast' && j.input.followup?' · breakfast check-in closes at noon.':'.')+' Send a photo of your '+slot.toLowerCase()+' so I can estimate its calories and macros.';
+        const trainingPlan=slot==='Training plan';
+        const workout=slot==='Workout'||trainingPlan;
+        const logged=await read(db.from('client_activity').select('body,kind,meal_nutrients,exercise_sets').eq('client_id',c.client_key).eq('workout_date',day).in('kind',workout?['workout_done','workout_snap','workout_details','burn']:['meal_done','meal_log']));
+        const hasEvidence=logged.some((e:any)=>workout?e.kind==='burn':e.kind==='meal_log'&&e.meal_nutrients?.slot===slot);
+        const reported=logged.some((e:any)=>workout?e.kind==='workout_done':e.kind==='meal_done'&&e.body===slot);
+        if(!trainingPlan && ((!workout && hasEvidence) || reported && !j.input.followup)){await finish();return;}
+        const line=(workout?plans.workout:plans.meal).split('\n').find((s:string)=>s.startsWith(clock!.weekday+':'))?.split(':').slice(1).join(':').trim();
+        const moved=workout?schedule:[];
+        const session=moved[0]?.body||line;
+        if(trainingPlan){
+          if(!session || (j.job_key.startsWith('training-time:') && /^rest\b/i.test(session))){await finish();return;}
+          j.input.message='Your training plan for today: '+session;
+        }else if(workout){
+          if(!session||/^rest\b/i.test(session)){await finish();return;}
+          const missing=[];
+          if(!logged.some((e:any)=>e.kind==='workout_snap'))missing.push('a workout snap');
+          if(!logged.some((e:any)=>e.exercise_sets?.length) && !/walk|cardio|jog|run|swim|cycl|yoga|stretch/i.test(session))missing.push('your actual exercises and reps per set');
+          if(!hasEvidence)missing.push('your Apple Watch or fitness-app summary showing active calories, if you track them');
+          if((reported||hasEvidence) && !missing.length){await finish();return;}
+          j.input.message=(reported||hasEvidence?'Workout logged.':j.input.followup?'How did today’s workout go? '+session:'Today’s workout: '+session)+
+            (missing.length?' Send '+missing.join(', ')+'.':'')+((reported||hasEvidence)?'':' Tell me if you skip it or need a rest day.');
+        }else{
+          const dish=line?.split('|').map((s:string)=>s.trim()).find((s:string)=>s.toLowerCase().startsWith(slot.toLowerCase()+':'))?.slice(slot.length+1).trim();
+          if(!dish || slot==='Breakfast' && clock!.meal!=='Breakfast'){await finish();return;}
+          j.input.message=(reported?slot+' marked complete':slot+(j.input.followup?' follow-up':' check-in'))+(dish?' · '+dish:'')+
+            (slot==='Breakfast' && j.input.followup?' · breakfast check-in closes at noon.':'.')+' Send a photo of your '+slot.toLowerCase()+' so I can estimate its calories and macros.';
+        }
+        if(j.input.followup){
+          const turns=await read(db.from('coach_phone_turns').select('received_at').eq('creator_id',c.creator_id).eq('client_phone',c.phone).order('received_at',{ascending:false}).limit(1));
+          const last=Date.parse(turns[0]?.received_at);
+          if(last && Date.now()-last>3600000 && hipGreeting(coach.published_style)){
+            j.input.message='Whassup! '+pick(['Did the couch recruit you as its personal trainer? 😂','You and that snooze button training doubles today? 😂','Did your sneakers put in for vacation? 😂'])+' '+j.input.message;
+          }
+        }else j.input.message=greeting+' '+j.input.message;
       }
     }
     if(c.daily_step && j.kind!=='creator_message' && !await read(db.rpc('daily_coaching_access',{owner_id:c.creator_id,sender:c.phone}))){await update({state:'skipped',lease:null});return;}

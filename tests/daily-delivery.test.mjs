@@ -126,3 +126,12 @@ for(const attachment of [null,'product.jpg','demo.mp4']){
     assert.deepEqual(await check('',{creatorJob:job,allowed:false}),[]);
   });
 }
+
+test('completed meals and a completed workout get a greeting and no repeat nudge',async()=>{
+  const logs=['Breakfast','Lunch','Snack','Dinner'].map(body=>({kind:'meal_done',body}));
+  logs.push({kind:'workout_done'});
+  const [message]=await check('Dinner',{logs});
+  assert.match(message,/checked off today’s goals/);
+  assert.doesNotMatch(message,/photo|macros/);
+  assert.deepEqual(await check('Dinner',{logs,followup:true}),[]);
+});
