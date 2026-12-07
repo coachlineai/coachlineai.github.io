@@ -44,7 +44,7 @@ function daily(view){
  const eaten=meals.reduce((sum,e)=>sum+e.kcal,0);
  const hero=el(box,'div',null,'calorie-line');
  const number=el(hero,'div');el(number,'small','Calories eaten');el(number,'strong',eaten.toLocaleString());el(number,'span',show?'of '+formatTarget(targets)+' kcal target':'kcal logged');
- const active=el(hero,'div');el(active,'small','Calories burned');el(active,'strong',burn.length?burn.reduce((sum,e)=>sum+Number(e.kcal||0),0).toLocaleString():'—');el(active,'span',burn.some(e=>e.kind==='burn_estimate')?'Active kcal · includes estimate':'Active kcal logged');
+ const active=el(hero,'div');el(active,'small','Calories burned');el(active,'strong',burn.length?burn.reduce((sum,e)=>sum+Number(e.kcal||0),0).toLocaleString():'—');el(active,'span',burn.some(e=>e.kind==='burn_estimate')?'Workout kcal · includes estimate':'Active kcal logged');
  const baseTarget=targets[0];
  if(show){const ring=el(hero,'div',null,'kcal-ring');ring.style.setProperty('--fill',Math.min(100,eaten/baseTarget*100)+'%');ring.setAttribute('aria-hidden','true');el(ring,'b','kcal');}
  const g=el(box,'div',null,'macro-cards');
