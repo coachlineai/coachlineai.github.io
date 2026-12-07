@@ -1,6 +1,7 @@
 import {replyWithin} from '../_shared/reply-budget.ts';
 import {existingPlanPieces,isOneTimePlanCatchup,planDateMatches,type DailyPlanPart} from './daily-plan-delivery.ts';
 import {machineBurnKey,pilotExerciseShort} from '../coach-inbound/pilot-photo.ts';
+import {mealSlots,nextAfterQuietContact,reportedMealSlots,workoutMissingDetails} from './reminder-context.ts';
 import {unreportedExercises} from '../_shared/follow-through.ts';
 import {morningPlanQuestion,restSession} from '../_shared/client-greeting.ts';
 import {pendingPlanAside} from '../_shared/plan-aside.ts';
@@ -13,7 +14,7 @@ import {createClient} from 'npm:@supabase/supabase-js@2.49.8';
 import {activity,currentPlans,routineClock,generate,modelProfile,profileFields,photoPermissionLink,read} from './cycle.ts';
 import {formatCoachText,trainerInstructions} from './trainer.ts';
 
-type Message={dailyPlanPart?:DailyPlanPart,morningHello?:boolean,planFeedback?:boolean,kind:string,body:string,displayText?:string,approvalPrompt?:string,textOnly?:boolean,saveOnly?:boolean,withDashboard?:boolean,linkOnly?:boolean,hostedMedia?:string,linksPrepared?:boolean};
+type Message={workoutRecoveryFor?:string,dailyPlanPart?:DailyPlanPart,morningHello?:boolean,planFeedback?:boolean,kind:string,body:string,displayText?:string,approvalPrompt?:string,textOnly?:boolean,saveOnly?:boolean,withDashboard?:boolean,startingPhotoText?:boolean,linkOnly?:boolean,hostedMedia?:string,linksPrepared?:boolean};
 const say=(kind:string,body:string):Message=>({kind,body});
 const db=createClient(Deno.env.get('SUPABASE_URL')!,Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
 const textField={type:'STRING'};
@@ -158,7 +159,22 @@ async function dailyPlan(j:any,c:any,style:any):Promise<Message[]>{
   return [say('coach',result.intro||'Here’s your plan for today.'),list];
 }
 
-async function messages(j:any,c:any,style:any){
+const recentCoachingContext=(c:any)=>read(db.from('coach_phone_turns').select('question,received_at').eq('creator_id',c.creator_id)
+  .eq('client_phone',c.phone).gte('received_at',new Date(Date.now()-7*86400000).toISOString()).order('received_at',{ascending:false}).limit(12));
+const workoutEvidenceKinds=['workout_done','workout_details','workout_snap','burn','burn_file'];
+const workoutEvidenceFields='kind,body,exercise_sets,workout_session,created_at';
+async function askedForWorkoutDetails(c:any,j:any,recovery:string){
+  const jobs=await read(db.from('coaching_jobs').select('state,cursor_index,messages').eq('client_id',c.client_key).neq('id',j.id)
+    .contains('messages',[{workoutRecoveryFor:recovery}]).limit(10));
+  return jobs.some((job:any)=>Array.isArray(job.messages) && job.messages.some((m:Message,i:number)=>m.workoutRecoveryFor===recovery &&
+    (i<job.cursor_index || i===job.cursor_index && ['sending','review'].includes(job.state))));
+}
+async function workoutRecovery(j:any,c:any,base:string,session:string,rows:any[],turns:any[],pending:string[],key:string){
+  const prompt=workoutMissingDetails({session,rows,turns,photos:!!(c.photo_consent_at && c.photo_consent_version==='progress-photos-v2'),pending});
+  return prompt && !await askedForWorkoutDetails(c,j,key) ? {...say('coach',base+prompt),workoutRecoveryFor:key}:say('coach',base);
+}
+async function messages(j:any,c:any,style:any,smart=false){
+
   if(j.input?.sessionId){
     const session=await read(db.rpc('workout_snapshot',{member:c.client_key}));
     const photo=c.photo_consent_at && c.photo_consent_version==='progress-photos-v2';
@@ -166,7 +182,15 @@ async function messages(j:any,c:any,style:any){
     const pending=session.items.find((_:string,i:number)=>!session.finished.includes(i+1));
     const proof=photo && j.input.liveCheck && await read(db.from('client_activity').select('id').eq('client_id',c.client_key).eq('workout_session',session.session_id).in('kind',['workout_snap','burn_file']).limit(1));
     const lead=j.input.liveCheck?(pending?'How did '+pending+' go? Finished, still going, or changing it?':'You checked off everything you reported. Are you moving to another exercise or finished for today?')+(photo && !proof?.length?' Send a workout photo when you can.':''):j.input.message;
-    const parts:Message[]=[say('coach',lead),{kind:'coach',body:list,textOnly:true}];
+    if(smart && j.input.liveCheck){
+      return [say('coach',pending?'Quick check: how did '+pending+' go? No rush if you’re still at it.':'Quick check: anything else to log from this session?')];
+    }
+    let parts:Message[]=[say('coach',lead),{kind:'coach',body:list,textOnly:true}];
+    if(smart && j.input.mealHandoff){
+      const [rows,turns]=await Promise.all([read(db.from('client_activity').select(workoutEvidenceFields).eq('client_id',c.client_key)
+        .eq('workout_session',session.session_id).in('kind',workoutEvidenceKinds)),recentCoachingContext(c)]);
+      parts=[await workoutRecovery(j,c,'Nice work getting your workout in. I’ve marked it complete.',session.items.join(' | '),rows,turns,[],session.session_id)];
+    }
     if(j.input.mealHandoff && c.daily_step!=='training_setup'){
       const clock=routineClock(c.routine_zone), plans=await currentPlans(db,c.client_key);
       const line=plans.meal.split('\n').find((row:string)=>row.startsWith(clock?.weekday+':'))||'';
@@ -203,6 +227,20 @@ async function messages(j:any,c:any,style:any){
      ];
      return [say('coach',hipGreeting(style)?'Let’s freaking go! That meal is logged.':'Nice work checking in. Your meal is logged.'),{kind:'coach',body:j.input.receipt,textOnly:true}];
    }
+  if(smart && j.job_key.startsWith('workout-reply:') && String(j.input.message||'').startsWith('Workout marked complete.')){
+    const handle=j.job_key.slice('workout-reply:'.length);
+    const completion=await read(db.from('client_activity').select('body,workout_date,workout_session').eq('client_id',c.client_key)
+      .eq('kind','workout_done').eq('event_key','workout-report:'+handle).maybeSingle());
+    if(completion?.workout_session){
+      const [rows,turns,plans]=await Promise.all([read(db.from('client_activity').select(workoutEvidenceFields).eq('client_id',c.client_key)
+        .eq('workout_session',completion.workout_session).in('kind',workoutEvidenceKinds)),recentCoachingContext(c),currentPlans(db,c.client_key)]);
+      const weekday=typeof completion.workout_date==='string'?new Intl.DateTimeFormat('en-US',{weekday:'long',timeZone:'UTC'})
+        .format(new Date(completion.workout_date+'T12:00:00Z')):'';
+      const plan=plans.workout.split('\n').find((row:string)=>row.startsWith(weekday+':'))?.slice(weekday.length+1)||'';
+      return [await workoutRecovery(j,c,'Nice work. Your workout is logged.',plan+' '+completion.body,rows,turns,[],completion.workout_session)];
+    }
+    return [say('coach','Nice work. Your workout is logged.')];
+  }
   const history=()=>read(db.from('coach_phone_turns').select('question,answer').eq('creator_id',c.creator_id).eq('client_phone',c.phone)
     .eq('state','accepted').order('received_at',{ascending:false}).limit(7));
   if(j.input?.reportedSkip && hipGreeting(style)){
@@ -296,6 +334,7 @@ async function process(j:any){
     }
     if(await staleWorkout()){await update({state:'skipped',lease:null});return;}
     const boundary=j.input?.boundary;
+    const separateStartingPhotos=await read(db.rpc('mathias_photo_pilot_enabled',{owner_id:c.creator_id})).catch(()=>false);
     const planCatchup=j.input?.oneTimePlanCatchup===true;
     const workoutNow=j.input?.workoutOnlyNow===true;
     const planDelivery=boundary==='morning' || j.input?.requestedPhotoPlans || planCatchup || workoutNow;
@@ -360,6 +399,36 @@ async function process(j:any){
       return true;
     }
     if(await holdForQuietHours() || await deferMealDuringWorkout())return;
+    const smart=(!!j.input?.liveCheck || !!j.input?.routine || !!j.input?.mealHandoff ||
+      j.job_key.startsWith('workout-reply:') && String(j.input?.message||'').startsWith('Workout marked complete.')) &&
+      await read(db.rpc('mathias_photo_pilot_enabled',{owner_id:c.creator_id}));
+    async function holdForProactiveContext(){
+      const liveCheck=!!j.input?.liveCheck;
+      if(!smart || (!liveCheck && !mealSlots.includes(j.input?.routine) && j.input?.routine!=='Workout') || j.cursor_index>0)return false;
+      const now=Date.now();
+      const [turns,prior]=await Promise.all([recentCoachingContext(c),
+        read(db.from('coaching_jobs').select('id,job_key,state,cursor_index,created_at').eq('client_id',c.client_key).neq('id',j.id)
+          .gte('created_at',new Date(now-36*3600000).toISOString()).or('job_key.like.routine:%,job_key.like.live-check:%')
+          .or('cursor_index.gt.0,state.in.(sending,review)').order('id',{ascending:false}).limit(40))]);
+      if(liveCheck && prior.some((p:any)=>p.job_key.startsWith('live-check:'+j.input.sessionId+':'))){
+        // One proactive message per live session, even if provider acceptance is ambiguous.
+        await update({state:'done',lease:null});return true;
+      }
+      const receiptKeys=prior.filter((p:any)=>p.cursor_index>0).map((p:any)=>'job:'+p.id+':0');
+      const recentReceipts=receiptKeys.length?await read(db.from('client_activity').select('created_at').eq('client_id',c.client_key)
+        .in('event_key',receiptKeys).gte('created_at',new Date(now-3600000).toISOString())):[];
+      const workoutStream=liveCheck?await read(db.from('client_activity').select('created_at').eq('client_id',c.client_key)
+        .eq('workout_session',j.input.sessionId).in('kind',['workout_schedule','workout_snap','burn_file','workout_details'])
+        .order('created_at',{ascending:false}).limit(1)):[];
+      const next=nextAfterQuietContact([...turns.map((t:any)=>t.received_at),...recentReceipts.map((r:any)=>r.created_at),
+        ...workoutStream.map((e:any)=>e.created_at),...prior.filter((p:any)=>['sending','review'].includes(p.state)).map((p:any)=>p.created_at)],now);
+      if(!next)return false;
+      // Live ticks have their own expiry and will be reconsidered on the next session tick.
+      if(!liveCheck && next<Date.parse(j.input.expires))await update({state:'queued',lease:null,messages:null,next_at:new Date(next)});
+      else await update({state:'done',lease:null});
+      return true;
+    }
+    if(await holdForProactiveContext())return;
     const goalStillCurrent=async()=>{
       const [job,profile]=await Promise.all([
         read(db.from('coaching_jobs').select('input').eq('id',j.id).eq('lease',j.lease).single()),
@@ -420,7 +489,7 @@ async function process(j:any){
       const pick=(variants:string[])=>variants[dayIndex%variants.length];
       const daypartSlot=!j.input.followup && ((period==='afternoon' && slot==='Lunch') || (period==='evening' && slot==='Dinner'));
       const greeting=daypartSlot && !greeted.includes(period)?(period==='afternoon'?'Good afternoon!':'Good evening!'):'';
-      const mathiasCheckins=await read(db.rpc('mathias_photo_pilot_enabled',{owner_id:c.creator_id}));
+      const mathiasCheckins=smart;
       // The workout pilot can receive a workout before the setup step is marked active.
       // Its workout nudge still needs a real session below; do not unlock other setup chores.
       const assignedWorkoutPilot=mathiasCheckins && slot==='Workout' && !!c.daily_step && c.daily_step!=='active' &&
@@ -430,9 +499,10 @@ async function process(j:any){
       const plans=await currentPlans(db,c.client_key);
       const todayLine=(plan:string)=>plan.split('\n').find(line=>line.startsWith(clock!.weekday+':'))?.split(':').slice(1).join(':').trim()||'';
       const meals=Array.from(todayLine(plans.meal).matchAll(/(?:^|\|)\s*(Breakfast|Lunch|Snack|Dinner)\s*:/gi),m=>m[1].toLowerCase());
-      const daily=await read(db.from('client_activity').select('body,kind,meal_nutrients,exercise_sets').eq('client_id',c.client_key).eq('workout_date',day).in('kind',['meal_done','meal_log','workout_done','workout_details','workout_schedule']));
-      const completedMeals=new Set(daily.map((e:any)=>String(e.kind==='meal_done'?e.body:e.meal_nutrients?.slot||'').toLowerCase()));
+      const daily=await read(db.from('client_activity').select('body,kind,meal_nutrients,exercise_sets').eq('client_id',c.client_key).eq('workout_date',day).in('kind',['meal_done','meal_log','workout_done','workout_details','workout_schedule',...(mathiasCheckins?['client_status']:[])]));
+      const completedMeals=mathiasCheckins?reportedMealSlots(daily):new Set(daily.map((e:any)=>String(e.kind==='meal_done'?e.body:e.meal_nutrients?.slot||'').toLowerCase()));
       const workoutPlan=todayLine(plans.workout);
+      if(mathiasCheckins && !j.input.followup && completedMeals.has(slot.toLowerCase()) && !greeting){await finish();return;}
       const schedule=await read(db.from('client_activity').select('body').eq('client_id',c.client_key).eq('workout_date',day).eq('kind','workout_schedule').order('id',{ascending:false}).limit(1));
       const rest=restSession(schedule[0]?.body||workoutPlan);
       const pendingExercises=unreportedExercises(schedule[0]?.body||workoutPlan,daily);
@@ -485,10 +555,10 @@ async function process(j:any){
         }
         const trainingPlan=slot==='Training plan';
         const workout=slot==='Workout'||trainingPlan;
-        const logged=await read(db.from('client_activity').select('body,kind,meal_nutrients,exercise_sets').eq('client_id',c.client_key).eq('workout_date',day).in('kind',workout?['workout_done','workout_snap','workout_details','burn']:['meal_done','meal_log']));
+        const logged=await read(db.from('client_activity').select('body,kind,meal_nutrients,exercise_sets,workout_session').eq('client_id',c.client_key).eq('workout_date',day).in('kind',workout?(mathiasCheckins?workoutEvidenceKinds:['workout_done','workout_snap','workout_details','burn']):['meal_done','meal_log']).order('id',{ascending:false}));
         const hasEvidence=logged.some((e:any)=>workout?e.kind==='burn':e.kind==='meal_log'&&e.meal_nutrients?.slot===slot);
         const reported=logged.some((e:any)=>workout?e.kind==='workout_done':e.kind==='meal_done'&&e.body===slot);
-        if(!trainingPlan && ((!workout && hasEvidence) || reported && !j.input.followup && !(workout && pendingExercises.length))){await finish();return;}
+        if(!trainingPlan && ((!workout && hasEvidence) || reported && !j.input.followup && !(workout && (pendingExercises.length || mathiasCheckins)))){await finish();return;}
         const line=(workout?plans.workout:plans.meal).split('\n').find((s:string)=>s.startsWith(clock!.weekday+':'))?.split(':').slice(1).join(':').trim();
         const moved=workout?schedule:[];
         const session=moved[0]?.body||line;
@@ -509,15 +579,28 @@ async function process(j:any){
           }
         }else if(workout){
           if(!session||restSession(session)){await finish();return;}
-          if(mathiasCheckins && (reported||hasEvidence) && !pendingExercises.length){await finish();return;}
-          const missing=[];
-          if(!logged.some((e:any)=>e.kind==='workout_snap'))missing.push('a workout snap');
-          if(!logged.some((e:any)=>e.exercise_sets?.length) && !/walk|cardio|jog|run|swim|cycl|yoga|stretch/i.test(session))missing.push('your actual exercises and reps per set');
-          if(pendingExercises.length)missing.push('an update on '+pendingExercises.join(', ')+' (done, changed or skipped)');
-          if(!hasEvidence)missing.push('your Apple Watch or fitness-app summary showing active calories, if you track them');
-          if((reported||hasEvidence) && !missing.length){await finish();return;}
-          j.input.message=(reported||hasEvidence?'Workout logged.':pendingExercises.length?'I have part of your session logged.':mathiasCheckins?(j.input.followup?'How did today’s workout go?':'Did you get today’s workout in?'):(j.input.followup?'How did today’s workout go? '+session:'Today’s workout: '+session))+
-            (missing.length?' Send '+missing.join(', ')+'.':'')+((reported||hasEvidence)?'':' Tell me if you skip it or need a rest day.');
+          if(mathiasCheckins && (reported||hasEvidence||logged.some((e:any)=>e.kind==='burn_file'))){
+            // Partial tracker data is not proof of session completion; acknowledge only what exists.
+            const completion=logged.find((e:any)=>e.kind==='workout_done')||logged.find((e:any)=>e.kind==='burn'||e.kind==='burn_file');
+            const sessionId=completion?.workout_session;
+            const sessionRows=sessionId?logged.filter((e:any)=>e.workout_session===sessionId):logged;
+            const marker=sessionId||day+':workout';
+            const recovery=await workoutRecovery(j,c,reported?'Your workout is already logged.':'I already have workout data for today.',
+              session,sessionRows,await recentCoachingContext(c),unreportedExercises(session,sessionRows),marker);
+            if(!recovery.workoutRecoveryFor){await finish();return;}
+            j.input.message=recovery.body;
+            j.input.smartWorkoutRecoveryFor=recovery.workoutRecoveryFor;
+            // The remaining request is about details, not a second attempt at the workout.
+          }else{
+            const missing=[];
+            if(!logged.some((e:any)=>e.kind==='workout_snap'))missing.push('a workout snap');
+            if(!logged.some((e:any)=>e.exercise_sets?.length) && !/walk|cardio|jog|run|swim|cycl|yoga|stretch/i.test(session))missing.push('your actual exercises and reps per set');
+            if(pendingExercises.length)missing.push('an update on '+pendingExercises.join(', ')+' (done, changed or skipped)');
+            if(!hasEvidence)missing.push('your Apple Watch or fitness-app summary showing active calories, if you track them');
+            if((reported||hasEvidence) && !missing.length){await finish();return;}
+            j.input.message=(reported||hasEvidence?'Workout logged.':pendingExercises.length?'I have part of your session logged.':mathiasCheckins?(j.input.followup?'How did today’s workout go?':'Did you get today’s workout in?'):(j.input.followup?'How did today’s workout go? '+session:'Today’s workout: '+session))+
+              (missing.length?' Send '+missing.join(', ')+'.':'')+((reported||hasEvidence)?'':' Tell me if you skip it or need a rest day.');
+          }
         }else{
           const dish=line?.split('|').map((s:string)=>s.trim()).find((s:string)=>s.toLowerCase().startsWith(slot.toLowerCase()+':'))?.slice(slot.length+1).trim();
           if(!dish || slot==='Breakfast' && clock!.meal!=='Breakfast'){await finish();return;}
@@ -526,7 +609,7 @@ async function process(j:any){
             :(reported?slot+' marked complete':slot+(j.input.followup?' follow-up':' check-in'))+(dish?' · '+dish:'')+
               (slot==='Breakfast' && j.input.followup?' · breakfast check-in closes at noon.':'.')+' Send a photo of your '+slot.toLowerCase()+' so I can estimate its calories and macros.';
         }
-        if(j.input.followup){
+        if(j.input.followup && !j.input.smartWorkoutRecoveryFor){
           const turns=await read(db.from('coach_phone_turns').select('received_at').eq('creator_id',c.creator_id).eq('client_phone',c.phone).order('received_at',{ascending:false}).limit(1));
           const last=Date.parse(turns[0]?.received_at);
           if((slot==='Breakfast' && hour===9 || last && Date.now()-last>3600000) && !rest && hipGreeting(coach.published_style)){
@@ -652,9 +735,17 @@ async function process(j:any){
       const hello=greeting+' I’m '+(step.trainer?'the AI coach for '+step.trainer:'your AI fitness coach')+'. Your onboarding answers are saved. We can talk right here. '+(pilotIntro?'Your starting photos help us track progress. You can ask for your plans while you finish the photos.':'Your starting photos are required before we build your meal and workout plans.')+' You can ask me questions along the way. Here’s the guide: https://coachlineai.github.io/photo-guide/';
       batch=[say('coach',introduction?hello:c.photo_consent_version==='progress-photos-v2' && c.photo_consent_at?step.prompt:'Your photo guide: https://coachlineai.github.io/photo-guide/\n\n'+await photoPermissionLink(db,c.client_key))];
     }else{
-      batch=await messages(j,c,coach.published_style);
+      batch=await messages(j,c,coach.published_style,smart);
+      if(j.input.smartWorkoutRecoveryFor && batch[0])batch[0].workoutRecoveryFor=j.input.smartWorkoutRecoveryFor;
       if(!batch.length)batch.push(say('dashboard','View your dashboard'));
       else if(!j.input?.gymTurn && !batch.at(-1)?.linkOnly && !j.input?.goalMilestone && !j.input?.reportedWin)batch[batch.length-1].withDashboard=true;
+    }
+    if(separateStartingPhotos){
+      if(j.kind==='friday' && j.input.startingSet && batch[0])batch[0].textOnly=true;
+      if(!j.messages && boundary==='morning' && needsPhoto && !planCatchup && !workoutNow &&
+        c.coaching_processing_consent_at && (c.photo_consent_at || c.photo_skipped_at)){
+        batch.push({kind:'coach',body:'Starting-photo reminder',textOnly:true,startingPhotoText:true});
+      }
     }
     // Expand the unsent suffix before delivery so a retry can resume at the question.
     const remaining=batch.slice(j.cursor_index);
@@ -704,7 +795,7 @@ async function process(j:any){
       if(batch[i].kind==='meal')content='🍽️ Meal plan\n\n'+content;
       if(batch[i].kind==='workout')content='💪 Workout plan\n\n'+content;
       if(batch[i].displayText)content=batch[i].displayText;
-      if(((boundary || draftedGreetingPeriod) && !photoPlans && i===0 || photoPlans && i===batch.length-1) && !batch[i].linkOnly && needsPhoto && c.coaching_processing_consent_at && (c.photo_consent_at || c.photo_skipped_at)){
+      if(!separateStartingPhotos && ((boundary || draftedGreetingPeriod) && !photoPlans && i===0 || photoPlans && i===batch.length-1) && !batch[i].linkOnly && needsPhoto && c.coaching_processing_consent_at && (c.photo_consent_at || c.photo_skipped_at)){
         const {data,error}=await db.rpc('required_starting_views',{client:c.client_key});
         if(!error && Array.isArray(data)){
           const views=['front','back','side'].filter(view=>data.includes(view));
@@ -720,10 +811,17 @@ async function process(j:any){
           }
         }
       }
+      if(batch[i].startingPhotoText){
+        const views=await read(db.rpc('required_starting_views',{client:c.client_key})).catch(()=>[]);
+        const missing=['front','back','side'].filter(view=>views?.includes(view));
+        if(views?.includes('permission'))content='Text READY to review permission for your starting photos.';
+        else if(missing.length)content='Quick reminder: send your '+new Intl.ListFormat('en').format(missing)+' starting '+(missing.length===1?'photo':'photos')+'. Send one at a time with its view as the caption. Guide: https://coachlineai.github.io/photo-guide/';
+        else{await update({cursor_index:i+1});continue;}
+      }
       if(batch[i].planFeedback && !batch.slice(i+1).some(item=>item.planFeedback)){
         try{
           const aside=await pendingPlanAside(db,c,coach.published_style,routineClock(c.routine_zone),await currentPlans(db,c.client_key),generate);
-          if(aside)content=aside+'\n\n'+content;
+          if(aside && (!separateStartingPhotos || !/starting (?:photos?|set)|photo[- ]guide/i.test(aside)))content=aside+'\n\n'+content;
         }catch{/* A missing reminder must never block the plan feedback question. */}
       }
       const daypartText=!j.input?.followup && ['Lunch','Dinner'].includes(j.input?.routine);
@@ -738,7 +836,7 @@ async function process(j:any){
         await update({state:'done',lease:null});return;
       }
       if(i===0)reservedVoice=voice;
-      const prepare=()=>prepareVoiceNote(db,c.client_key,c.creator_id,voice!,speech!.script || (speech!.links?'Here’s the link you asked for.':''),generate,j.input?.replyLanguage,!boundary && j.kind!=='creator_message' && needsPhoto && !!(c.photo_consent_at||c.photo_skipped_at) && !j.input?.suppressPhotoReminder);
+      const prepare=()=>prepareVoiceNote(db,c.client_key,c.creator_id,voice!,speech!.script || (speech!.links?'Here’s the link you asked for.':''),generate,j.input?.replyLanguage,!boundary && j.kind!=='creator_message' && needsPhoto && !!(c.photo_consent_at||c.photo_skipped_at) && !j.input?.suppressPhotoReminder && !separateStartingPhotos);
       const note=voice && speech && (messagingFastPath ? await replyWithin(prepare,5500) : await prepare().catch(()=>null));
       if(messagingFastPath && voice && speech && !note)console.warn('Coachline worker voice preparation fell back to text');
       async function textContent(){
@@ -765,7 +863,7 @@ async function process(j:any){
       if(j.input?.goalMilestone && !await goalStillCurrent()){await update({state:'done',lease:null});return;}
       if(await skipIfTakenOver())return;
       await finishNotice?.();
-      if(await holdForQuietHours() || await deferMealDuringWorkout())return;
+      if(await holdForQuietHours() || await deferMealDuringWorkout() || i===0 && await holdForProactiveContext())return;
       if(morningPlans && i===0 && batch[i].morningHello && greeted.includes('morning')){
         await update({state:'queued',messages:null,lease:null,next_at:new Date()});return;
       }
