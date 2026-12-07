@@ -134,15 +134,12 @@ test('inaudible audio requests a retry and old voice keywords explain the automa
   assert.equal(command.captures.length,0);
 });
 
-test('a voice slot queues the spoken answer after preparation or a definite send refusal',async()=>{
+test('voice preparation failure or a definite refusal sends the answer as text',async()=>{
   for(const options of [{brokenAudio:true},{sendStatus:400}]){
     const r=await incoming({voice:true,...options});
-    assert.ok(r.sent.every(m=>m.media_url && !m.content));
-    assert.equal(r.writes.filter(([table])=>table==='coaching_jobs').length,1);
-    const job=r.writes.find(([table])=>table==='coaching_jobs')[1];
-    assert.equal(job.input.requireAudio,true);
-    assert.equal(job.input.message,reply);
-    assert.equal(r.updates.at(-1).state,'voice_queued');
+    assert.equal(r.sent.filter(m=>m.content?.includes(reply)).length,1);
+    assert.equal(r.writes.filter(([table])=>table==='coaching_jobs').length,0);
+    assert.equal(r.updates.at(-1).state,'accepted');
   }
   const uncertain=await incoming({voice:true,sendStatus:503});
   assert.equal(uncertain.sent.length,1);
@@ -237,7 +234,7 @@ for(const [lang,words,localized] of [['es','¿Puedo caminar hoy?','Sí, puedes c
       assert.equal(result.speechLanguage,lang);
       assert.equal(result.updates.at(-1).answer,localized);
       const retry=await incoming({...input,brokenAudio:true});
-      assert.ok(retry.writes.some(([table,job])=>table==='coaching_jobs' && job.input.replyLanguage===lang && job.input.message===localized));
+      assert.ok(retry.sent.some(m=>m.content?.includes(localized)));
     }
   });
 }

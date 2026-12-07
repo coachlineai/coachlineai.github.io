@@ -286,8 +286,13 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
       }
       const voice=supportsIndicators(m.service)?await currentVoice():null;
       const mediaUrl=voice?await renderVoiceNote(voice,script,generate,currentVoice):null;
-      if(voice && !mediaUrl)throw Error('Welcome audio unavailable');
-      await sendCoachMessages(sender,m.to_number,mediaUrl?'':script,'',mediaUrl||'');
+      if(mediaUrl){
+        try{await sendCoachMessages(sender,m.to_number,'','',mediaUrl);}
+        catch(err){
+          if(!(err instanceof Error) || err.message!=='send declined')throw err;
+          await sendCoachMessages(sender,m.to_number,script,'');
+        }
+      }else await sendCoachMessages(sender,m.to_number,script,'');
     });
     await sendPart('link',async()=>{await sendCoachMessages(sender,m.to_number,link,'');});
   }
@@ -529,10 +534,11 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
     try{
       answer=await matchLanguage(answer);
       deliveredAnswer=answer;
-      if(voice===null){
+      async function sendTextReply(){
         await sendCoachMessages(sender,pilot.phone_line,answer.includes('https://coachlineai.github.io/progress/')?answer:await withDashboard(answer),demo,photo);
         return true;
       }
+      if(voice===null)return await sendTextReply();
       const {script,links}=spokenReply(answer,Infinity);
       const spoken=script || (links?'Here’s the link you asked for.':'');
       const note=voice && spoken && await prepareVoiceNote(db,profile.client_key,pilot.creator_id,voice,spoken,generate,replyLanguage);
@@ -567,17 +573,12 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
         }
       }
       await finishVoiceNotice?.();
+      if(voice)return await sendTextReply();
       // Queue the same answer and retain its original mixed-mode reservation on retries.
       await read(db.from('coaching_jobs').upsert({client_id:profile.client_key,job_key:'voice:'+m.message_handle,kind:'reply',
         input:{voiceTurn:m.message_handle,requireAudio:!!voice,replyLanguage,message:answer,demo,photo}},
         {onConflict:'client_id,job_key',ignoreDuplicates:true}));
       await read(db.from('coach_phone_turns').update({state:'voice_queued',answer}).eq('handle',m.message_handle).eq('state','processing'));
-      if(voice && !noticeAttempted){
-        // Give a quick worker retry the same chance to arrive silently.
-        await new Promise(resolve=>setTimeout(resolve,remainingWait()));
-        const job=await db.from('coaching_jobs').select('state').eq('client_id',profile.client_key).eq('job_key','voice:'+m.message_handle).maybeSingle();
-        if(job.data?.state==='queued')await sendVoiceNotice().catch(()=>console.warn('Queued voice notice unavailable'));
-      }
       return false;
     }finally{await finishVoiceNotice?.();}
   }

@@ -342,7 +342,6 @@ async function process(j:any){
         await update({state:'done',lease:null});return;
       }
       const note=voice && speech && await prepareVoiceNote(db,c.client_key,c.creator_id,voice,speech.script || (speech.links?'Here’s the link you asked for.':''),generate,j.input?.replyLanguage);
-      if(voice && !note)throw Error('Retry audio preparation');
       async function textContent(){
         if(batch[i].withDashboard && !content.includes('coachlineai.github.io/progress/'))return content+'\n\nView your dashboard: '+await progressLink(db,c.client_key,'today');
         if(batch[i].kind==='dashboard')return content+': '+await progressLink(db,c.client_key,'today');
@@ -351,7 +350,7 @@ async function process(j:any){
       const send=(fields:{content?:string,media_url?:string})=>fetch('https://api.sendblue.co/api/send-message',{method:'POST',
         headers:{'Content-Type':'application/json','sb-api-key-id':Deno.env.get('SENDBLUE_API_KEY_ID')!,'sb-api-secret-key':Deno.env.get('SENDBLUE_API_SECRET_KEY')!},
         signal:AbortSignal.timeout(10000),body:JSON.stringify({number:c.phone,from_number:coach.phone_line,...fields})});
-      if(note && speech && !batch[i].linksPrepared){
+      if(voice && speech && !batch[i].linksPrepared){
         const wantsDashboard=batch[i].withDashboard || /\bdashboard\b/i.test(speech.script);
         const dashboard=wantsDashboard && !speech.links.includes('coachlineai.github.io/progress/') ? await progressLink(db,c.client_key,'today') : '';
         const links=voiceLinks(speech.links,voiceTurn?j.input.demo:'',voiceTurn?j.input.photo:'',dashboard);
@@ -361,13 +360,22 @@ async function process(j:any){
           await update({messages:batch});
         }
       }
-      const fields=batch[i].hostedMedia?{media_url:batch[i].hostedMedia}:note?{media_url:note}:{content:await textContent()};
-      if(note && !await canSend(c,dedicated)){await update({state:'queued',lease:null,next_at:new Date(Date.now()+3600000)});return;}
+      const fallbackText=()=>batch[i].linksPrepared && speech?.script ? speech.script : textContent();
+      const fields=batch[i].hostedMedia?{media_url:batch[i].hostedMedia}:note?{media_url:note}:{content:await fallbackText()};
+      if(voice && !await canSend(c,dedicated)){await update({state:'queued',lease:null,next_at:new Date(Date.now()+3600000)});return;}
       if(j.input?.goalMilestone && !await goalStillCurrent()){await update({state:'done',lease:null});return;}
       if(await skipIfTakenOver())return;
       await update({state:'sending'});
       sending=true;
-      const response=await send(fields);
+      let response=await send(fields);
+      if(note && response.status>=400 && response.status<500 && response.status!==408 && response.status!==429){
+        sending=false;
+        if(!await canSend(c,dedicated)){await update({state:'queued',lease:null,next_at:new Date(Date.now()+3600000)});return;}
+        if(await skipIfTakenOver())return;
+        const content=await fallbackText();
+        sending=true;
+        response=await send({content});
+      }
       if((note || batch[i].hostedMedia || batch[i].linkOnly) && response.status>=400 && response.status<500 && response.status!==408){
         sending=false;throw Error('Audio send declined');
       }

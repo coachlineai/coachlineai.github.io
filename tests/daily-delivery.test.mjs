@@ -8,7 +8,7 @@ import {spokenReply,voiceLinks} from '../supabase/functions/_shared/reply-speech
 const source = ['../_shared/personality.ts','cycle.ts','trainer.ts','index.ts'].map(name =>
   readFileSync(new URL('../supabase/functions/coaching-worker/'+name,import.meta.url),'utf8')
     .replace(/^import .*;$/gm,'').replaceAll('export ','')).join('\n');
-async function check(slot,{logs=[],override=null,followup=false,date='2026-11-30',reminders=true,voiceSlot=false,brokenAudio=false,mediaPayloads=[],linkStatus=200,resume=null,steps=[],creatorJob=null,allowed=true}={}) {
+async function check(slot,{logs=[],override=null,followup=false,date='2026-11-30',reminders=true,voiceSlot=false,brokenAudio=false,mediaPayloads=[],audioStatus=200,linkStatus=200,resume=null,steps=[],creatorJob=null,allowed=true}={}) {
   const sent=[], updates=[];
   const client={client_key:'client',creator_id:'trainer',phone:'fixture',completed_at:'2026-11-01',
     voice_imessage:voiceSlot,coaching_processing_consent_at:'yes',photo_consent_at:'yes',photo_saved_at:'yes',routine_reminders:reminders,birth_date:'1990-01-01'};
@@ -23,14 +23,14 @@ async function check(slot,{logs=[],override=null,followup=false,date='2026-11-30
   },prepareVoiceNote:async(_db,client,owner,voice,words)=>{
     assert.equal(voice,'creator-voice');assert.match(words,/Rows/);return brokenAudio?null:'https://example.invalid/AudioMessage.caf';
   },Buffer,URL,Response,AbortSignal,console,createClient:()=>db,
-    Deno:{env:{get:()=>undefined},serve(){}},fetch:async(url,opt)=>{mediaPayloads.push(JSON.parse(opt.body));sent.push(JSON.parse(opt.body).content);return Response.json({message_handle:'fixture'},{status:JSON.parse(opt.body).content==='https://example.org/progress'?linkStatus:200});}});
+    Deno:{env:{get:()=>undefined},serve(){}},fetch:async(url,opt)=>{mediaPayloads.push(JSON.parse(opt.body));sent.push(JSON.parse(opt.body).content);return Response.json({message_handle:'fixture'},{status:JSON.parse(opt.body).media_url?audioStatus:JSON.parse(opt.body).content==='https://example.org/progress'?linkStatus:200});}});
   vm.runInContext(stripTypeScriptTypes(source),context);
   vm.runInContext(`canSend=async()=>true; progressLink=async()=>'https://example.org/progress';
     routineClock=()=>({day:'2026-11-30',weekday:'Monday',meal:'Dinner'});
     currentPlans=async()=>({meal:'Monday: Breakfast: eggs | Lunch: wrap | Snack: nuts | Dinner: beans',workout:'Monday: Rows, 3 sets'});`,context);
   await context.process(creatorJob||{id:1,job_key:'routine',kind:'reply',cursor_index:resume?1:0,messages:resume,attempts:0,client_id:'client',
     input:{routine:slot,day:date,followup,expires:new Date(Date.now()+60000).toISOString()}});
-  assert.equal(updates.at(-1).state,!allowed?'skipped':brokenAudio || linkStatus===429?'queued':'done');
+  assert.equal(updates.at(-1).state,!allowed?'skipped':linkStatus===429?'queued':'done');
   if(linkStatus===429)return updates.find(update=>update.messages?.some(x=>x.linkOnly)).messages;
   return sent;
 }
@@ -59,8 +59,13 @@ test('an eligible scheduled coaching note is delivered as native audio followed 
   assert.equal(mediaPayloads[0].media_url,'https://example.invalid/AudioMessage.caf');
 });
 
-test('a scheduled voice reply is retried as audio when its recording is unavailable',async()=>{
-  assert.deepEqual(await check('Training plan',{voiceSlot:true,brokenAudio:true}),[]);
+test('a scheduled voice reply falls back to text and preserves its dashboard link',async()=>{
+  for(const options of [{brokenAudio:true},{audioStatus:422}]){
+    const texts=(await check('Training plan',{voiceSlot:true,...options})).filter(Boolean);
+    assert.equal(texts.length,2);
+    assert.match(texts[0],/Rows/);
+    assert.equal(texts[1],'https://example.org/progress');
+  }
 });
 
 test('retrying a rejected scheduled link starts after the accepted native note',async()=>{
