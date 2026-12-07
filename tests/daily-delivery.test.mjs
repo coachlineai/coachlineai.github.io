@@ -5,10 +5,10 @@ import {test} from 'node:test';
 import vm from 'node:vm';
 import {spokenReply,voiceLinks} from '../supabase/functions/_shared/reply-speech.ts';
 
-const source = ['../_shared/personality.ts','cycle.ts','trainer.ts','index.ts'].map(name =>
+const source = ['../_shared/client-greeting.ts','../_shared/personality.ts','cycle.ts','trainer.ts','index.ts'].map(name =>
   readFileSync(new URL('../supabase/functions/coaching-worker/'+name,import.meta.url),'utf8')
     .replace(/^import .*;$/gm,'').replaceAll('export ','')).join('\n');
-async function check(slot,{logs=[],override=null,followup=false,date='2026-11-30',reminders=true,voiceSlot=false,brokenAudio=false,mediaPayloads=[],audioStatus=200,linkStatus=200,resume=null,steps=[],creatorJob=null,allowed=true,localTime=null,expectedState=null,missingViews=null,expectedSpeech=/Rows/}={}) {
+async function check(slot,{greetings=[],logs=[],override=null,followup=false,date='2026-11-30',reminders=true,voiceSlot=false,brokenAudio=false,mediaPayloads=[],audioStatus=200,linkStatus=200,resume=null,steps=[],creatorJob=null,allowed=true,localTime=null,expectedState=null,missingViews=null,expectedSpeech=/Rows/}={}) {
   const sent=[], updates=[];
   const client={client_key:'client',creator_id:'trainer',phone:'fixture',completed_at:'2026-11-01',
     routine_zone:localTime?'America/New_York':null,voice_imessage:voiceSlot,coaching_processing_consent_at:'yes',photo_consent_at:'yes',photo_saved_at:missingViews?null:'yes',routine_reminders:reminders,birth_date:'1990-01-01'};
@@ -17,7 +17,7 @@ async function check(slot,{logs=[],override=null,followup=false,date='2026-11-30
       limit(){return {data:override?[{body:override}]:[]}},update(change){updates.push(change);return q},
       single(){return {data:table==='coach_client_intake'?client:{phone_line:'fixture'}}}};
     return q;
-  },rpc(name,args){if(name==='required_starting_views')return {data:missingViews};if(name==='client_elevenlabs_voice')return {data:'creator-voice'};if(name==='creator_delivery_allowed')return {data:allowed};if(name==='coaching_delivery_step')steps.push(args.idx);return {data:null}}};
+  },rpc(name,args){if(name==='client_greetings_on'){assert.equal(args.member,'client');assert.equal(args.day,'2026-11-30');return {data:typeof greetings==='function'?greetings():greetings}}if(name==='required_starting_views')return {data:missingViews};if(name==='client_elevenlabs_voice')return {data:'creator-voice'};if(name==='creator_delivery_allowed')return {data:allowed};if(name==='coaching_delivery_step')steps.push(args.idx);return {data:null}}};
   const context=vm.createContext({spokenReply,voiceLinks,selectReplyVoice:async(_db,client,owner,service,key)=>{
     assert.deepEqual([client,owner,service,key],['client','trainer','imessage','job:1:0']);return 'creator-voice';
   },prepareVoiceNote:async(_db,client,owner,voice,words)=>{
@@ -150,4 +150,27 @@ test('morning greeting speaks the missing view and keeps it in the text fallback
   assert.deepEqual(await check('',opts),[undefined]);
   assert.deepEqual(await check('',{...opts,brokenAudio:true}),['Good morning! I’m still missing your side starting photo.']);
   assert.deepEqual(await check('',{...opts,voiceSlot:false,missingViews:null}),['Good morning!']);
+});
+
+test('client greetings suppress the matching scheduled hello and retain a due lunch',async()=>{
+  const boundary=(period,time,greetings)=>check('',{localTime:time,greetings,creatorJob:{id:1,client_id:'client',cursor_index:0,job_key:'greeting',kind:'reply',input:{boundary:period,day:'2026-11-30',message:'Hello!'}}});
+  assert.deepEqual(await boundary('morning','08:00',['morning']),[]);
+  assert.deepEqual(await boundary('night','21:00',['night']),[]);
+  assert.deepEqual(await boundary('morning','08:00',['afternoon']),['Hello!']);
+  const lunch=await check('Lunch',{localTime:'12:15',greetings:['afternoon']});
+  assert.match(lunch[0],/^Lunch check-in.*wrap/);
+  assert.deepEqual(await check('Dinner',{localTime:'18:00',greetings:['night']}),[]);
+});
+
+test('a greeting received during voice preparation retires the unsent greeting',async()=>{
+  let reads=0;
+  const job={id:1,client_id:'client',cursor_index:0,job_key:'greeting',kind:'reply',input:{boundary:'morning',day:'2026-11-30',message:'Good morning!'}};
+  assert.deepEqual(await check('',{localTime:'08:00',voiceSlot:true,creatorJob:job,expectedSpeech:/Good morning/,greetings:()=>++reads===1?[]:['morning']}),[]);
+  assert.ok(reads>=2);
+});
+
+test('active recovery does not request workout proof or repeat completed check-ins',async()=>{
+  assert.deepEqual(await check('Workout',{override:'Active recovery: easy walk',followup:true}),[]);
+  const logs=['Breakfast','Lunch','Snack','Dinner'].map(body=>({kind:'meal_done',body}));
+  assert.deepEqual(await check('Lunch',{localTime:'12:05',logs,override:'Recovery day',greetings:['afternoon']}),[]);
 });

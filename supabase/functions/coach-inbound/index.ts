@@ -1,3 +1,4 @@
+import {clientGreeting,greetingCoaching,withoutRepeatedGreeting} from '../_shared/client-greeting.ts';
 import {startingPhotoReminder,planReminder,mealPhotoSlot} from '../_shared/follow-through.ts';
 import {sendblueMediaUrl,mediaBytes} from './inbound-media.ts';
 import {isVoiceAttachment,readVoiceAttachment} from './incoming-voice.ts';
@@ -483,12 +484,20 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
     if(seen.error)return new Response(null,{status:503});
   }
   async function withDashboard(body:string){
-    if(!client.data.coaching_processing_consent_at)return body;
+    if(!client.data.coaching_processing_consent_at || openedWith==='night')return body;
     try{return body+'\n\n'+(replyLanguage==='es'?'Tu panel':replyLanguage==='fr'?'Ton tableau de bord':'View your dashboard')+': '+await progressLink(db,client.data.client_key,'today');}
     catch{return body+'\n\n'+(replyLanguage==='es'?'Escribe MY PLAN para abrir tu panel.':replyLanguage==='fr'?'Envoie MY PLAN pour ouvrir ton tableau de bord.':'Text MY PLAN for your dashboard.');}
   }
   const profile=client.data;
   if(profile.daily_step && !await read(db.rpc('daily_coaching_access',{owner_id:pilot.creator_id,sender})))return done();
+  let openedWith=clientGreeting(caption);
+  async function rememberGreeting(period:ReturnType<typeof clientGreeting>){
+    if(!period || !profile.coaching_processing_consent_at || !profile.routine_zone)return;
+    const sentAt=Date.parse(m.date_sent || '');
+    const received=new Date(Number.isFinite(sentAt) && sentAt<=receivedAt ? sentAt : receivedAt).toISOString();
+    await read(db.rpc('record_client_greeting',{member:profile.client_key,greeting_period:period,received}));
+  }
+  try{await rememberGreeting(openedWith);}catch{return new Response(null,{status:503});}
   let languageInput=caption;
   let replyLanguage='en';
   let deliveredAnswer='';
@@ -812,6 +821,9 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
         await read(turns().update({state:'generation_failed',answer:retry}).eq('handle',m.message_handle));
         return done();
       }
+      const spokenGreeting=clientGreeting(transcript);
+      if(spokenGreeting && spokenGreeting!==openedWith)await rememberGreeting(spokenGreeting);
+      openedWith=spokenGreeting || openedWith;
       languageInput=transcript;
       const hasCaption=voiceCaption && !/^(?:audio|voice) (?:message|note)[.!]?$/i.test(voiceCaption);
       question=hasCaption?transcript+'\nCaption: '+voiceCaption:transcript;
@@ -860,6 +872,8 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
         const evidence=dailyRows.map((row:any)=>({...row,localDay:row.workout_date||routineClock(profile.routine_zone,new Date(row.created_at))?.day}));
         followup=planReminder(question,checklist,evidence,plans.meal,localClock.weekday,photoAllowed,recent.some((r:any)=>r.kind==='burn'));
       }
+      if(openedWith==='night')followup='';
+      const dayDirection=greetingCoaching(openedWith,checklist?.scheduledWorkout,checklist?.workoutLogged,profile.coaching_goal);
       const preferences=reminderPreferences(profile.sex,[...previous,{question}]);
       const repeatStyle=followup && repeatedRequest(followup,previous,localClock?.day,profile.routine_zone)
         ?repeatOpenerInstruction(pilot.published_style,preferences.address):'';
@@ -872,7 +886,7 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
         'If the topic has changed and the reminder would help, answer first and append [[ADD_CHECKIN]]. For example, give a requested meal plan first, then allow a pending starting-photo reminder.',
         'Pending reminder: '+JSON.stringify(followup)
       ].join(' ') : '';
-      const deliveryDirection=' If the client reports actually achieving a personal goal, celebrate it in the creator’s voice. Name only the accomplishment they reported. Never infer goal attainment from a plan, projection, photo, or one weigh-in for maintenance. Respect requests for clean language. A genuine goal celebration can stand alone: append [[NO_CHECKIN]] to leave off the routine reminder.'+
+      const deliveryDirection=dayDirection+' If the client reports actually achieving a personal goal, celebrate it in the creator’s voice. Name only the accomplishment they reported. Never infer goal attainment from a plan, projection, photo, or one weigh-in for maintenance. Respect requests for clean language. A genuine goal celebration can stand alone: append [[NO_CHECKIN]] to leave off the routine reminder.'+
         (preferences.clean?' The client asked for clean language. Use a clean celebration.':'')+
         firstAside+' '+(repeatStyle?' '+repeatStyle+' Return just that opener inside [[OPENER: ...]] at the end of the reply; the app adds the actual request.':'');
       const voiceDirection=replyVoice ? [
@@ -891,6 +905,7 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
       answer=parts.filter((p:{thought?:boolean})=>!p.thought).map((p:{text?:string})=>p.text||'').join('').trim();
       generatedLanguage=answer.match(/^\[\[LANG:(en|es|fr|other)\]\]/i)?.[1].toLowerCase()||'';
       answer=answer.replace(/^\[\[LANG:(?:en|es|fr|other)\]\]\s*/i,'');
+      answer=withoutRepeatedGreeting(answer,openedWith,generatedLanguage);
       const opener=answer.match(/\[\[OPENER:\s*([^\]\n]{1,100})\]\]/i)?.[1];
       answer=answer.replace(/\[\[OPENER:[^\]\n]*\]\]/gi,'').trim();
       if(firstAside && opener)followup=addReminderOpener(followup,opener,preferences.address,previous.map(t=>t.answer||''));

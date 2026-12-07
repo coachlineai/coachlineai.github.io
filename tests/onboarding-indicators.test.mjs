@@ -1,3 +1,4 @@
+import {clientGreeting} from '../supabase/functions/_shared/client-greeting.ts';
 import {repeatOpenerInstruction} from '../supabase/functions/_shared/personality.ts';
 import {mealPhotoSlot,startingPhotoReminder} from '../supabase/functions/_shared/follow-through.ts';
 import assert from 'node:assert/strict';
@@ -35,7 +36,7 @@ async function greeting({directory=null,canSpeak=true,pilot=true,voice=false,dir
         attributed_client_message_gate:{stage,age:baseline?30:undefined,ready:true,first:true,invite:'example'}}[name]};
     }
   };
-  const ctx=vm.createContext({mealPhotoSlot,repeatOpenerInstruction,crypto,renderVoiceNote:async(v,script)=>{spoken.push(script);return 'https://example.com/AudioMessage.caf'},isVoiceAttachment,selectReplyVoice:async()=>null,startingPhotoReminder,captureCycle:async()=>false,activity:async()=>{},read:async r=>{const result=await r;if(result.error)throw Error();return result.data},profileFields:'*',modelProfile:()=>({age}),photoPermissionLink:async()=> 'Review photo permission in your onboarding link.',generate:async parts=>parts[0].inlineData?{view:detected,reason:detected==='invalid'?'framing':'ok',facing:'left'}:({message:'Gemini '+JSON.parse(parts[0].text).intent}),createClient:()=>db,Buffer,Response,AbortSignal,console:{warn(){},info(){}},
+  const ctx=vm.createContext({clientGreeting,mealPhotoSlot,repeatOpenerInstruction,crypto,renderVoiceNote:async(v,script)=>{spoken.push(script);return 'https://example.com/AudioMessage.caf'},isVoiceAttachment,selectReplyVoice:async()=>null,startingPhotoReminder,captureCycle:async()=>false,activity:async()=>{},read:async r=>{const result=await r;if(result.error)throw Error();return result.data},profileFields:'*',modelProfile:()=>({age}),photoPermissionLink:async()=> 'Review photo permission in your onboarding link.',generate:async parts=>parts[0].inlineData?{view:detected,reason:detected==='invalid'?'framing':'ok',facing:'left'}:({message:'Gemini '+JSON.parse(parts[0].text).intent}),createClient:()=>db,Buffer,Response,AbortSignal,console:{warn(){},info(){}},
     performance:{now:()=>clock},setTimeout:(fn,ms)=>{calls.push('wait '+ms); clock+=ms; fn();},
     pilotTurn:async(db,owner,phone,style,handle,caption,media,send)=>{clock+=processingMs; if(!pilot || content==='done')return false; await send('Your plan'); return true;},
     Deno:{env:{get:()=>undefined},serve:fn=>handle=fn},fetch:async(url,options)=>{

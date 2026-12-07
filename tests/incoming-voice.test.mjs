@@ -1,3 +1,5 @@
+import {sendblueMediaUrl,mediaBytes} from '../supabase/functions/coach-inbound/inbound-media.ts';
+import {clientGreeting,greetingCoaching,withoutRepeatedGreeting} from '../supabase/functions/_shared/client-greeting.ts';
 import {hipGreeting,reportedGoal,reminderPreferences,repeatedRequest,repeatOpenerInstruction,addReminderOpener} from '../supabase/functions/_shared/personality.ts';
 import {startingPhotoReminder,planReminder,mealPhotoSlot} from '../supabase/functions/_shared/follow-through.ts';
 import assert from 'node:assert/strict';
@@ -13,6 +15,7 @@ import {activity,captureCycle,consentCopy,read,modelProfile} from '../supabase/f
 const nativeAudio=Buffer.from('Y2FmZgABAABkZXNjAAAAAAAAACBA53AAAAAAAG9wdXMAAAAAAAAAAAAAA8AAAAABAAAAAGRhdGEAAAAAAAAAEwAAAAD4//74//74//74//74//5wYWt0AAAAAAAAAB0AAAAAAAAABQAAAAAAAA8AAAABOAAAAogDAwMDAw==','base64');
 const storage='https://storage.googleapis.com/inbound-file-store/';
 const clip=storage+'AudioMessage.caf';
+const salad=readFileSync(new URL('../assets/demo-salad.webp',import.meta.url));
 
 test('recognizes native and unnamed audio, preserves Opus packets and rejects malformed attachments',async t=>{
   const fetch=t.mock.method(globalThis,'fetch',async()=>new Response(nativeAudio));
@@ -34,8 +37,8 @@ const source=readFileSync(new URL('../supabase/functions/coach-inbound/index.ts'
 const script=stripTypeScriptTypes(source.replace(/^import .*;$/gm,''));
 const question='How many sets of squats should I do today?';
 const sender='+12025550104',line='+12025550105',reply='Start with the two sets on your plan.';
-async function incoming({words=question,content='',lang='en',localized='',eligible=true,consent=true,age=30,paused=false,voice=false,brokenAudio=false,sendStatus=200,linkStatus=200,answer=reply,duplicate=false,baseline=false,goal='Maintain',attached=clip,menu=false,lastAnswer='',food=false,style={},sex='Male',slowVoice=false,addCheckin=true,capturedReply=null}={}){
-  const updates=[],sent=[],captures=[],history=[],writes=[];
+async function incoming({words=question,content='',lang='en',localized='',eligible=true,consent=true,age=30,paused=false,voice=false,brokenAudio=false,sendStatus=200,linkStatus=200,answer=reply,duplicate=false,baseline=false,goal='Maintain',attached=clip,menu=false,lastAnswer='',food=false,style={},sex='Male',slowVoice=false,addCheckin=true,capturedReply=null,session='Squats'}={}){
+  const instructions=[],updates=[],sent=[],captures=[],history=[],writes=[];
   const profile={client_key:'client',creator_id:'owner',birth_date:(2026-age)+'-01-01',coaching_paused:paused,
     voice_imessage:true,coaching_processing_consent_at:consent?'yes':null,photo_consent_at:(baseline||menu)?'yes':null,photo_consent_version:(baseline||menu)?'progress-photos-v2':null,photo_saved_at:menu?'yes':null,coaching_goal:goal,sex,routine_zone:menu?'UTC':null};
   let downloads=0,transcriptions=0,speech='',speechLanguage;
@@ -49,6 +52,7 @@ async function incoming({words=question,content='',lang='en',localized='',eligib
       };return q;
     },
     rpc(name,args){
+      if(name==='record_client_greeting'){writes.push([name,args]);return Promise.resolve({data:null});}
       if(name==='record_workout_checkin'){writes.push(['client_activity',{kind:args.entry_kind,body:args.summary}]);return Promise.resolve({data:args.training_day});}
       const answers={route_creator_message:{action:'coach',owner:'owner'},client_message_owner:'owner',pilot_client_ready:true,coach_has_paid_access:eligible,
         attributed_client_message_gate:{stage:'coach',ready:true,age},client_baseline_step:baseline?{introduced:true}:null,coach_photo_set:{key:'starting',missing:['back','side']},claim_client_phone_turn:'claimed',
@@ -58,30 +62,35 @@ async function incoming({words=question,content='',lang='en',localized='',eligib
     }
   };
   let fireNotice;
-  const ctx=vm.createContext({Buffer,Response,AbortSignal,URL,console,setTimeout:slowVoice?(fn)=>{fireNotice=fn;return 1}:setTimeout,clearTimeout,
+  const ctx=vm.createContext({mediaBytes,sendblueMediaUrl,clientGreeting,greetingCoaching,withoutRepeatedGreeting,Buffer,Response,AbortSignal,URL,console,setTimeout:slowVoice?(fn)=>{fireNotice=fn;return 1}:setTimeout,clearTimeout,
     hipGreeting,reportedGoal,reminderPreferences,repeatedRequest,repeatOpenerInstruction,addReminderOpener,startingPhotoReminder,planReminder,mealPhotoSlot,Deno:{serve(){},env:{get(){return undefined}}},createClient:()=>db,modelProfile:()=>({age}),activity,read,consentCopy,profileFields:'*',
     photoCaption:()=>null,modelRequest:async(_url,opts)=>{
+      instructions.push(JSON.parse(opts.body).systemInstruction.parts[0].text);
       history.push(JSON.parse(opts.body).contents.at(-1).parts);
       return Response.json({candidates:[{content:{parts:[{text:(!answer?'':'[[LANG:'+lang+']]')+answer+(answer && addCheckin?' [[ADD_CHECKIN]]':'')}]}}]});
     },
     isVoiceAttachment,readVoiceAttachment:async()=>{downloads++;return {inlineData:{mimeType:'audio/ogg',data:'test'}}},
-    generate:async (parts,instruction)=>{if(instruction.startsWith('Detect the main language'))return {language:lang,text:localized};if(food && parts[0].inlineData?.mimeType==='image/jpeg')return {identified:true,name:'Eggs',kcal:180,protein:14,carbs:2,fat:12};assert.equal(parts[0].inlineData.mimeType,'audio/ogg');transcriptions++;return {transcript:words}},
+    generate:async (parts,instruction)=>{if(instruction.startsWith('Detect the main language'))return {language:lang,text:localized};if(food && parts[0].inlineData?.mimeType==='image/webp'){
+      assert.deepEqual(Buffer.from(parts[0].inlineData.data,'base64'),salad);
+      return {identified:true,name:'Salad',kcal:180,protein:14,carbs:2,fat:12};
+    }assert.equal(parts[0].inlineData.mimeType,'audio/ogg');transcriptions++;return {transcript:words}},
     captureCycle:async(...args)=>{captures.push(args[2]);return capturedReply ?? captureCycle(...args)},
-    routineClock:()=>menu?{weekday:'Monday',day:'2026-12-07',meal:'Breakfast'}:null,dailyAccountability:()=>menu?{date:'2026-12-07',mealPeriod:'Breakfast',loggedMeals:[],scheduledWorkout:'Squats',workoutLogged:false}:null,currentPlans:async()=>menu?{meal:'Monday: Breakfast: eggs | Lunch: rice',workout:'Monday: Squats'}:{},trainerInstructions:()=>'',visualInstructions:()=>'',
+    routineClock:()=>menu?{weekday:'Monday',day:'2026-12-07',meal:'Breakfast'}:null,dailyAccountability:()=>menu?{date:'2026-12-07',mealPeriod:'Breakfast',loggedMeals:[],scheduledWorkout:session,workoutLogged:false}:null,currentPlans:async()=>menu?{meal:'Monday: Breakfast: eggs | Lunch: rice',workout:'Monday: Squats'}:{},trainerInstructions:()=>'',visualInstructions:()=>'',
     mealVisualReply:text=>({text,photo:''}),formatCoachText:text=>text,spokenReply,voiceLinks,
     selectReplyVoice:async()=>voice?'trainer-voice':null,prepareVoiceNote:async(_db,_client,_creator,id,text,_generate,language)=>{speechLanguage=language;
       if(slowVoice)fireNotice();
       assert.equal(id,'trainer-voice');speech=text;return brokenAudio?null:'https://example.org/AudioMessage.caf';
     },
-    fetch:async(_url,options)=>{sent.push(JSON.parse(options.body));return Response.json({message_handle:'sent'},{status:sent.length===2?linkStatus:sendStatus})}
+    fetch:async(_url,options)=>{
+      if(food && !options.body && _url.hostname==='dashboard.sendblue.com')return new Response(salad);
+      sent.push(JSON.parse(options.body));return Response.json({message_handle:'sent'},{status:sent.length===2?linkStatus:sendStatus})}
   });
   vm.runInContext(script,ctx);
-  if(food)vm.runInContext("loadPhoto=async()=>({inlineData:{mimeType:'image/jpeg',data:'YWJj'}})",ctx);
   const req=new Request('https://example.org/webhook',{method:'POST',headers:{'sb-signing-secret':'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'},
     body:JSON.stringify({is_outbound:false,from_number:sender,to_number:line,content,media_url:attached,message_handle:'msg',service:'iMessage'})});
   const response=await ctx.handleInbound(req,async()=>{},async()=>{});
   assert.equal(response.status,204);
-  return {downloads,transcriptions,updates,sent,captures,history,writes,speech,speechLanguage};
+  return {instructions,downloads,transcriptions,updates,sent,captures,history,writes,speech,speechLanguage};
 }
 
 test('a paid client can speak a coaching question with photo permissions off and get their chosen reply format',async()=>{
@@ -204,7 +213,7 @@ test('an uncaptioned requested meal photo logs the requested slot and replies us
   const r=await incoming({menu:true,food:true,voice:true,attached:storage+'food.jpg',lastAnswer:'Send a photo of your lunch so I can estimate its calories and macros.'});
   const logs=r.writes.filter(([table,row])=>table==='client_activity' && row.kind==='meal_log');
   assert.equal(logs.length,1);assert.equal(logs[0][1].meal_nutrients.slot,'Lunch');
-  assert.equal(logs[0][1].kcal,180);assert.match(r.speech,/Logged Eggs/);
+  assert.equal(logs[0][1].kcal,180);assert.match(r.speech,/Logged Salad/);
 });
 
 test('a repeat reminder uses a varied Hip opener and asks only for outstanding views',async()=>{
@@ -248,4 +257,27 @@ test('a written activity check-in receives a spoken acknowledgment with text fal
     if(brokenAudio)assert.ok(r.sent[0].content.startsWith(answer));
     else assert.match(r.sent[0].media_url,/AudioMessage\.caf$/);
   }
+});
+
+test('a typed greeting with a question keeps the answer first and uses the saved rest day and goal',async()=>{
+  const r=await incoming({attached:'',content:'Good afternoon coach, what should I focus on?',menu:true,goal:'Gain weight',session:'Active recovery',answer:'Good afternoon! How is your energy?',addCheckin:false});
+  assert.equal(r.writes.find(([kind])=>kind==='record_client_greeting')[1].greeting_period,'afternoon');
+  assert.match(r.instructions.at(-1),/rest or recovery/);
+  assert.match(r.instructions.at(-1),/strength progression/);
+  assert.match(r.sent[0].content,/^How is your energy/);
+});
+
+test('a spoken good night closes without a photo or meal reminder',async()=>{
+  const r=await incoming({words:'Good night coach',menu:true,answer:'Good night! Sleep well.'});
+  assert.equal(r.writes.find(([kind])=>kind==='record_client_greeting')[1].greeting_period,'night');
+  assert.match(r.instructions.at(-1),/signing off/);
+  assert.equal(r.sent[0].content,'Sleep well.');
+});
+
+test('an exercise name, a quoted greeting and a morning workout are not time-of-day greetings',()=>{
+  for(const line of ['Good mornings with a barbell','Good morning exercise tips?','Morning workout plan?', 'She said good night'])assert.equal(clientGreeting(line),null);
+  assert.equal(clientGreeting('Hey coach, good morning!'),'morning');
+  assert.equal(clientGreeting('Buenas tardes!'),'afternoon');
+  assert.equal(clientGreeting('Good evening!'),'evening');
+  assert.match(greetingCoaching('morning','Rows',false,'Lose weight'),/hunger or energy/);
 });

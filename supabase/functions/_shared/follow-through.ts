@@ -1,3 +1,4 @@
+import {restSession} from './client-greeting.ts';
 const goalPurpose:Record<string,string>={
   'Lose weight':'as you work toward losing weight',
   'Gain weight':'as you work toward gaining weight',
@@ -17,7 +18,7 @@ export function planReminder(question:string,check:any,rows:any[],mealPlan:strin
   if(!check || check.mealPeriod==='overnight')return '';
   const day=rows.filter(r=>r.workout_date===check.date || !r.workout_date && r.localDay===check.date);
   const scheduled=check.scheduledWorkout;
-  const workout=scheduled && !/^(?:rest|recovery day off|no workout|day off)\b/i.test(scheduled);
+  const workout=scheduled && !restSession(scheduled);
   const trainingQuestion=/\b(workout|train(?:ing)?|lift|sets?|reps?|squat|gym|cardio|strength|run|exercise|deadlift|bench)\b/i.test(question);
   const foodQuestion=/\b(meal|food|eat|protein|breakfast|lunch|dinner|snack|carbs?|calories)\b/i.test(question);
   function workoutPrompt(){

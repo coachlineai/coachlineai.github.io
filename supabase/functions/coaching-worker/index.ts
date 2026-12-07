@@ -1,3 +1,4 @@
+import {restSession} from '../_shared/client-greeting.ts';
 import {pendingPlanAside} from '../_shared/plan-aside.ts';
 import {prepareVoiceNote,selectReplyVoice} from '../coach-inbound/voice-note.ts';
 import {spokenReply,voiceLinks} from '../_shared/reply-speech.ts';
@@ -195,11 +196,24 @@ async function process(j:any){
     }
     const boundary=j.input?.boundary;
     const direct=j.input?.voiceTurn || j.input?.replyReceivedAt || j.input?.gymTurn || j.input?.linkOnly || j.input?.manual || j.input?.receipt || j.input?.reportedWin || j.input?.reportedSkip;
+    let greeted:string[]=[];
+    let draftedGreetingPeriod='';
+    let greetingOnly=false;
     async function holdForQuietHours(){
       if(direct || !c.routine_zone)return false;
       const clock=routineClock(c.routine_zone);
       if(!clock)return false;
       const hour=Number(clock.time.slice(0,2)),minute=Number(clock.time.slice(3));
+      greeted=await read(db.rpc('client_greetings_on',{member:c.client_key,day:clock.day})) || [];
+      const signedOff=greeted.includes('night');
+      if((boundary && (greeted.includes(boundary) || signedOff)) || (signedOff && j.input?.routine)){
+        await update({state:'done',lease:null});return true;
+      }
+      // A client can reply while their scheduled voice note is being prepared.
+      if(draftedGreetingPeriod && greeted.includes(draftedGreetingPeriod)){
+        if(greetingOnly){await update({state:'done',lease:null});return true;}
+        await update({state:'queued',messages:null,lease:null,next_at:new Date()});return true;
+      }
       if(boundary){
         if(!c.routine_reminders || clock.day!==j.input.day || hour!==(boundary==='morning'?8:21)){
           await update({state:'skipped',lease:null});return true;
@@ -207,8 +221,9 @@ async function process(j:any){
         return false;
       }
       let delay=0;
-      if(hour<8 || hour>=21)delay=Math.min(60,((8-hour+24)%24)*60-minute);
-      else if(hour===8 && c.routine_reminders){
+      if(signedOff)delay=60;
+      else if(hour<8 || hour>=21)delay=Math.min(60,((8-hour+24)%24)*60-minute);
+      else if(hour===8 && c.routine_reminders && !greeted.includes('morning')){
         const greeting=await read(db.from('coaching_jobs').select('state').eq('client_id',c.client_key).eq('job_key','greeting:'+clock.day+':morning').maybeSingle());
         if(greeting?.state!=='done')delay=2;
       }
@@ -249,15 +264,19 @@ async function process(j:any){
       await update({state:'done',lease:null});
       return;
     }
-    if(j.input?.routine){
+    if(j.input?.routine && j.cursor_index>0 && (!c.routine_reminders || routineClock(c.routine_zone)?.day!==j.input.day || Date.parse(j.input.expires)<=Date.now())){
+      await update({state:'done',lease:null});return;
+    }
+    if(j.input?.routine && j.cursor_index===0){
+      j.messages=null;
       const clock=routineClock(c.routine_zone),slot=j.input.routine,day=j.input.day;
       const finish=()=>update({state:'done',lease:null});
       if(!c.routine_reminders || clock?.day!==day || Date.parse(j.input.expires)<=Date.now()){await finish();return;}
       const hour=Number(clock!.time?.slice(0,2) ?? 12);
-      const period=hour<12?'morning':hour<18?'afternoon':'night';
+      const period=hour<12?'morning':hour<18?'afternoon':'evening';
       const dayIndex=Math.floor(Date.parse(day+'T00:00:00Z')/86400000);
       const pick=(variants:string[])=>variants[dayIndex%variants.length];
-      const greeting=period==='morning'?pick(['Rise and grind! Let’s goooo!','Morning, champ! New day, fresh start.','Good morning! Let’s bring that energy.']):
+      const greeting=greeted.includes(period)?'':period==='morning'?pick(['Rise and grind! Let’s goooo!','Morning, champ! New day, fresh start.','Good morning! Let’s bring that energy.']):
         period==='afternoon'?pick(['Good afternoon, champ!','Whassup! Hope your afternoon’s treating you right.','Afternoon, superstar!']):
         pick(['Hope your evening’s going well!','Evening, champ!','Whassup! How’s your evening going?']);
       const plans=await currentPlans(db,c.client_key);
@@ -267,9 +286,13 @@ async function process(j:any){
       const completedMeals=new Set(daily.map((e:any)=>String(e.kind==='meal_done'?e.body:e.meal_nutrients?.slot||'').toLowerCase()));
       const workoutPlan=todayLine(plans.workout);
       const schedule=await read(db.from('client_activity').select('body').eq('client_id',c.client_key).eq('workout_date',day).eq('kind','workout_schedule').order('id',{ascending:false}).limit(1));
-      const allDone=meals.length>0 && meals.every(meal=>completedMeals.has(meal)) && (daily.some((e:any)=>e.kind==='workout_done') || /^rest\b/i.test(schedule[0]?.body||workoutPlan));
+      const rest=restSession(schedule[0]?.body||workoutPlan);
+      const allDone=meals.length>0 && meals.every(meal=>completedMeals.has(meal)) && (daily.some((e:any)=>e.kind==='workout_done') || rest);
       if(allDone){
         if(slot==='Breakfast' && hour===8 || j.input.followup || !(['Breakfast','Lunch','Dinner'].includes(slot) || slot==='Training plan' && hour<8)){await finish();return;}
+        if(!greeting){await finish();return;}
+        draftedGreetingPeriod=period;
+        greetingOnly=true;
         j.input.message=greeting+' You’ve checked off today’s goals. Enjoy the rest of your '+period+'!';
       }else{
         if(slot==='Breakfast' && j.input.followup && hour===9){
@@ -291,10 +314,15 @@ async function process(j:any){
         const moved=workout?schedule:[];
         const session=moved[0]?.body||line;
         if(trainingPlan){
-          if(!session || (j.job_key.startsWith('training-time:') && /^rest\b/i.test(session))){await finish();return;}
-          j.input.message='Your training plan for today: '+session;
+          if(restSession(session)){
+            if(j.job_key.startsWith('training-time:')){await finish();return;}
+            j.input.message='Rest day today. How’s your energy feeling?';
+          }else if(!session){await finish();return;}
+          else {
+            j.input.message='Your training plan for today: '+session;
+          }
         }else if(workout){
-          if(!session||/^rest\b/i.test(session)){await finish();return;}
+          if(!session||restSession(session)){await finish();return;}
           const missing=[];
           if(!logged.some((e:any)=>e.kind==='workout_snap'))missing.push('a workout snap');
           if(!logged.some((e:any)=>e.exercise_sets?.length) && !/walk|cardio|jog|run|swim|cycl|yoga|stretch/i.test(session))missing.push('your actual exercises and reps per set');
@@ -311,10 +339,13 @@ async function process(j:any){
         if(j.input.followup){
           const turns=await read(db.from('coach_phone_turns').select('received_at').eq('creator_id',c.creator_id).eq('client_phone',c.phone).order('received_at',{ascending:false}).limit(1));
           const last=Date.parse(turns[0]?.received_at);
-          if((slot==='Breakfast' && hour===9 || last && Date.now()-last>3600000) && hipGreeting(coach.published_style)){
+          if((slot==='Breakfast' && hour===9 || last && Date.now()-last>3600000) && !rest && hipGreeting(coach.published_style)){
             j.input.message='Whassup! '+pick(['GET YOUR ASS UP, LET’S WORK! 😤','WHAT ARE YOU DOING, SLEEPING?! LET’S GOOOO! 😡','DAMN, DID THE COUCH SIGN YOU TO A LIFETIME DEAL?! LET’S MOVE! 😤'])+' '+j.input.message;
           }
-        }else if(slot!=='Breakfast')j.input.message=greeting+' '+j.input.message;
+        }else if(slot!=='Breakfast' && greeting){
+          draftedGreetingPeriod=period;
+          j.input.message=greeting+' '+j.input.message;
+        }
       }
     }
     if(c.daily_step && j.kind!=='creator_message' && !await read(db.rpc('daily_coaching_access',{owner_id:c.creator_id,sender:c.phone}))){await update({state:'skipped',lease:null});return;}
@@ -330,6 +361,14 @@ async function process(j:any){
       }catch{console.warn('Starter typing indicator unavailable');}
     }
     let batch:Message[];
+    if(boundary==='morning' && c.daily_step==='active' && c.photo_saved_at){
+      const clock=routineClock(c.routine_zone);
+      const [plans,schedule]=await Promise.all([currentPlans(db,c.client_key),
+        read(db.from('client_activity').select('body').eq('client_id',c.client_key).eq('workout_date',j.input.day)
+          .eq('kind','workout_schedule').order('id',{ascending:false}).limit(1))]);
+      const session=schedule[0]?.body || plans.workout?.split('\n').find((line:string)=>line.startsWith(clock?.weekday+':'))?.split(':').slice(1).join(':').trim();
+      if(restSession(session))j.input.message='Morning! Today is your recovery day. How are you feeling after your last session?';
+    }
     if(boundary)batch=[{kind:'coach',body:j.input.message}];
     else if(j.messages)batch=j.messages;
     else if(c.daily_step==='allergies' && j.job_key==='starter'){batch=await messages({...j,input:{allergyPrompt:true}},c,coach.published_style);}
@@ -451,6 +490,7 @@ async function process(j:any){
       }
       if(response.status===429){sending=false;throw Error('Rate limit');}
       if(!response.ok || !(await response.json()).message_handle)throw Error('Unconfirmed delivery');
+      draftedGreetingPeriod='';
       if(batch[i].linkOnly && j.kind!=='creator_message')await update({cursor_index:i+1,state:'working'});
       else await read(db.rpc('coaching_delivery_step',{job:j.id,token:j.lease,idx:i,ty:batch[i].kind,msg:batch[i].body}));
       sending=false;
