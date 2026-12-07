@@ -20,7 +20,7 @@ export async function voiceError(response: Response) {
   return Error('ElevenLabs could not complete the request. Check the recording and try again.');
 }
 
-export async function speak(voice: string, text: string, format: 'mp3_44100_128' | 'opus_48000_32', language?:string, coachingNote=false) {
+export async function speak(voice: string, text: string, format: 'mp3_44100_128' | 'opus_48000_32' | 'opus_48000_64', language?:string, coachingNote=false) {
   // Give the existing creator voice room for inflection on coaching notes.
   const settings = coachingNote ? {voice_settings:{stability:0.42,similarity_boost:0.75}} : {};
   const response = await elevenLabs('text-to-speech/' + encodeURIComponent(voice) + '?output_format=' + format, {

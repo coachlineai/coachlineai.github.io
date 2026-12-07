@@ -42,7 +42,8 @@ export async function renderVoiceNote(voice:string,text:string,generate:Generate
       console.warn('Retrying voice encoding',formatError instanceof Error?formatError.message:'invalid clip');
       if(await currentVoice()!==voice)return null;
       stage='retry synthesis';
-      const replacement=await speak(voice,script,'opus_48000_32',language,true);
+      const retryFormat=formatError instanceof Error && formatError.message==='Invalid duration'?'opus_48000_64':'opus_48000_32';
+      const replacement=await speak(voice,script,retryFormat,language,true);
       stage='retry audio validation';
       audio=opusCaf(replacement);
     }

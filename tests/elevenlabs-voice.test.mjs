@@ -8,7 +8,7 @@ const clip=Buffer.from('T2dnUwACAAAAAAAAAACE2uKDAAAAAHbdcRgBE09wdXNIZWFkAQE4AYC7
 test('voice replies upload a native CAF and verify the served bytes before delivery',async t=>{
   globalThis.Deno={env:{get:()=> 'fixture'}};
   t.after(()=>{delete globalThis.Deno;});
-  let hosted, invalidNext=false;
+  let hosted, invalidNext=false, badDuration=false, expectedFormat='opus_48000_32';
   let consent=true, cancelAfterSpeech=false, corrupt=false, speech=0, uploads=0;
   const db={rpc:async(name,args)=>{
     if(name==='reserve_client_reply_voice'){
@@ -20,12 +20,20 @@ test('voice replies upload a native CAF and verify the served bytes before deliv
   }};
   t.mock.method(globalThis,'fetch',async(url,opts)=>{
     if(String(url).startsWith('https://api.elevenlabs.io/')){
-      assert.match(url,/authors-voice.*opus_48000_32/);
+      assert.ok(String(url).endsWith('authors-voice?output_format='+expectedFormat));
+      expectedFormat='opus_48000_32';
       assert.equal(JSON.parse(opts.body).text,'Great work!');
       assert.equal(JSON.parse(opts.body).voice_settings.stability,0.42);
       speech++;
       if(cancelAfterSpeech)consent=false;
       if(invalidNext){invalidNext=false;return new Response(new Uint8Array(8));}
+      if(badDuration){
+        badDuration=false;
+        expectedFormat='opus_48000_64';
+        const invalid=Buffer.from(clip);
+        invalid.writeBigUInt64LE(0n,invalid.lastIndexOf('OggS')+6);
+        return new Response(invalid);
+      }
       return new Response(clip);
     }
     if(String(url)==='https://storage.googleapis.com/upload-fixture/AudioMessage.caf')return new Response(corrupt?hosted.subarray(1):hosted);
@@ -65,10 +73,12 @@ test('voice replies upload a native CAF and verify the served bytes before deliv
   const before=speech;
   assert.equal(await run(),'https://storage.googleapis.com/upload-fixture/AudioMessage.caf');
   assert.equal(speech,before+2);
+  badDuration=true;
+  assert.equal(await run(),'https://storage.googleapis.com/upload-fixture/AudioMessage.caf');
   corrupt=true;assert.equal(await run(),null);
   corrupt=false;cancelAfterSpeech=true;
   assert.equal(await run(),null);
-  assert.equal(uploads,3);
+  assert.equal(uploads,4);
 });
 
 test('spoken plans keep every exercise and keep private link destinations out of synthesis',()=>{
@@ -107,4 +117,27 @@ test('Spanish and French request explicit pronunciation while English keeps the 
   for(const request of requests)assert.deepEqual(request.voice_settings,{stability:0.42,similarity_boost:0.75});
   assert.deepEqual(requests.map(r=>[r.model_id,r.language_code]),[
     ['eleven_flash_v2_5','es'],['eleven_flash_v2_5','fr'],['eleven_multilingual_v2',undefined]]);
+});
+
+test('a nonzero Ogg stream origin produces the same CAF packets as a zero-based stream',async()=>{
+  const {opusCaf}=await import('../supabase/functions/_shared/opus-caf.ts');
+  const at=clip.lastIndexOf('OggS');
+  const page=clip.subarray(at);
+  function audioPage(seq,end,granule){
+    const copy=Buffer.from(page);
+    copy[5]=end?4:0;
+    copy.writeBigInt64LE(BigInt(granule),6);
+    copy.writeUInt32LE(seq,18);
+    copy.writeUInt32LE(0,22);
+    let crc=0;
+    for(const byte of copy){
+      crc^=byte<<24;
+      for(let bit=0;bit<8;bit++)crc=(crc<<1)^((crc>>>31)*0x04c11db7);
+    }
+    copy.writeUInt32LE(crc>>>0,22);
+    return copy;
+  }
+  const stream=(origin,last)=>Buffer.concat([clip.subarray(0,at),audioPage(2,false,4800+origin),audioPage(3,true,last+origin)]);
+  assert.deepEqual(opusCaf(stream(48000,9100)),opusCaf(stream(0,9100)));
+  assert.throws(()=>opusCaf(stream(48000,12000)),/Invalid duration/);
 });

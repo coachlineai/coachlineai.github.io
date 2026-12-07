@@ -1,3 +1,4 @@
+import {unreportedExercises} from '../_shared/follow-through.ts';
 import {restSession} from '../_shared/client-greeting.ts';
 import {pendingPlanAside} from '../_shared/plan-aside.ts';
 import {prepareVoiceNote,selectReplyVoice} from '../coach-inbound/voice-note.ts';
@@ -147,7 +148,7 @@ async function messages(j:any,c:any,style:any){
     if(!c.photo_consent_at || c.photo_consent_version!=='progress-photos-v2')return [say('friday','Friday check-in! You can text me about your week. To share three progress photos, review the guide and permission first. https://coachlineai.github.io/photo-guide/\n'+await photoPermissionLink(db,c.client_key)),{kind:'coach',body:'Reply SKIP to continue without starting photos.',textOnly:true}];
     const age=modelProfile(c).age;
     const prompt=age!==null && age>=18
-      ? 'Friday check-in! Your three-view guide: https://coachlineai.github.io/photo-guide/ — send one photo at a time with FRONT, BACK or SIDE. Try the same side as last time. You can also ask a question or reply CHECKIN with how your week went.'
+      ? 'Friday check-in! Please send your '+new Intl.ListFormat('en').format(j.input.photoViews)+' '+(j.input.startingSet?'starting':'progress')+' '+(j.input.photoViews.length===1?'photo':'photos')+' so we can compare your progress. Send each view separately with its label. Here’s the guide: https://coachlineai.github.io/photo-guide/'
       : 'Friday check-in! Reply CHECKIN with one workout win and how your meals went this week. What should we adjust for next week?';
     return [say('friday',prompt)];
   }
@@ -248,6 +249,17 @@ async function process(j:any){
     coach.phone_line=(await read(db.rpc('pilot_contact_line',{owner_id:c.creator_id,sender:c.phone}))) || coach.phone_line;
     if(!coach.phone_line)throw Error('No messaging line');
     const needsPhoto=(modelProfile(c).age ?? 0)>=18 && !c.photo_saved_at;
+    if(j.kind==='friday'){
+      const clock=routineClock(c.routine_zone||'America/New_York');
+      if(clock?.weekday!=='Friday' || j.job_key!=='friday:'+clock.day){await update({state:'expired',lease:null});return;}
+      if(c.photo_consent_at && c.photo_consent_version==='progress-photos-v2'){
+        const set=await read(db.rpc('coach_photo_set',{client:c.client_key}));
+        if(!set || !Array.isArray(set.missing) || !set.missing.length){await update({state:'done',lease:null});return;}
+        j.input.photoViews=['front','back','side'].filter(view=>set.missing.includes(view));
+        j.input.startingSet=set.key==='starting';
+        if(j.cursor_index===0)j.messages=null;
+      }
+    }
     const invitation=j.job_key==='dashboard-baseline-invite';
     const introduction=(needsPhoto || !c.photo_consent_at) && j.job_key==='starter';
     const dashboardWorkout='workout-reply:dashboard:';
@@ -276,19 +288,26 @@ async function process(j:any){
       const period=hour<12?'morning':hour<18?'afternoon':'evening';
       const dayIndex=Math.floor(Date.parse(day+'T00:00:00Z')/86400000);
       const pick=(variants:string[])=>variants[dayIndex%variants.length];
-      const greeting=greeted.includes(period)?'':period==='morning'?pick(['Rise and grind! Let’s goooo!','Morning, champ! New day, fresh start.','Good morning! Let’s bring that energy.']):
-        period==='afternoon'?pick(['Good afternoon, champ!','Whassup! Hope your afternoon’s treating you right.','Afternoon, superstar!']):
-        pick(['Hope your evening’s going well!','Evening, champ!','Whassup! How’s your evening going?']);
+      const daypartSlot=!j.input.followup && ((period==='afternoon' && slot==='Lunch') || (period==='evening' && slot==='Dinner'));
+      const greeting=daypartSlot && !greeted.includes(period)?(period==='afternoon'?'Good afternoon!':'Good evening!'):'';
+      const setupPending=c.daily_step && c.daily_step!=='active' && (['Workout','Training plan'].includes(slot) || !['training_setup','workout_pending','workout_review','workout_changes'].includes(c.daily_step));
+      if(setupPending && !greeting){await finish();return;}
       const plans=await currentPlans(db,c.client_key);
       const todayLine=(plan:string)=>plan.split('\n').find(line=>line.startsWith(clock!.weekday+':'))?.split(':').slice(1).join(':').trim()||'';
       const meals=Array.from(todayLine(plans.meal).matchAll(/(?:^|\|)\s*(Breakfast|Lunch|Snack|Dinner)\s*:/gi),m=>m[1].toLowerCase());
-      const daily=await read(db.from('client_activity').select('body,kind,meal_nutrients').eq('client_id',c.client_key).eq('workout_date',day).in('kind',['meal_done','meal_log','workout_done','workout_schedule']));
+      const daily=await read(db.from('client_activity').select('body,kind,meal_nutrients,exercise_sets').eq('client_id',c.client_key).eq('workout_date',day).in('kind',['meal_done','meal_log','workout_done','workout_details','workout_schedule']));
       const completedMeals=new Set(daily.map((e:any)=>String(e.kind==='meal_done'?e.body:e.meal_nutrients?.slot||'').toLowerCase()));
       const workoutPlan=todayLine(plans.workout);
       const schedule=await read(db.from('client_activity').select('body').eq('client_id',c.client_key).eq('workout_date',day).eq('kind','workout_schedule').order('id',{ascending:false}).limit(1));
       const rest=restSession(schedule[0]?.body||workoutPlan);
-      const allDone=meals.length>0 && meals.every(meal=>completedMeals.has(meal)) && (daily.some((e:any)=>e.kind==='workout_done') || rest);
-      if(allDone){
+      const pendingExercises=unreportedExercises(schedule[0]?.body||workoutPlan,daily);
+      const allDone=meals.length>0 && meals.every(meal=>completedMeals.has(meal)) && (rest || daily.some((e:any)=>e.kind==='workout_done') && !pendingExercises.length);
+      const mealSettled=completedMeals.has(slot.toLowerCase()) || !meals.includes(slot.toLowerCase());
+      if(setupPending || (greeting && mealSettled && !allDone)){
+        draftedGreetingPeriod=period;
+        greetingOnly=true;
+        j.input.message=greeting+(rest?' How is recovery going today?':' How is your day going?');
+      }else if(allDone){
         if(slot==='Breakfast' && hour===8 || j.input.followup || !(['Breakfast','Lunch','Dinner'].includes(slot) || slot==='Training plan' && hour<8)){await finish();return;}
         if(!greeting){await finish();return;}
         draftedGreetingPeriod=period;
@@ -309,7 +328,7 @@ async function process(j:any){
         const logged=await read(db.from('client_activity').select('body,kind,meal_nutrients,exercise_sets').eq('client_id',c.client_key).eq('workout_date',day).in('kind',workout?['workout_done','workout_snap','workout_details','burn']:['meal_done','meal_log']));
         const hasEvidence=logged.some((e:any)=>workout?e.kind==='burn':e.kind==='meal_log'&&e.meal_nutrients?.slot===slot);
         const reported=logged.some((e:any)=>workout?e.kind==='workout_done':e.kind==='meal_done'&&e.body===slot);
-        if(!trainingPlan && ((!workout && hasEvidence) || reported && !j.input.followup)){await finish();return;}
+        if(!trainingPlan && ((!workout && hasEvidence) || reported && !j.input.followup && !(workout && pendingExercises.length))){await finish();return;}
         const line=(workout?plans.workout:plans.meal).split('\n').find((s:string)=>s.startsWith(clock!.weekday+':'))?.split(':').slice(1).join(':').trim();
         const moved=workout?schedule:[];
         const session=moved[0]?.body||line;
@@ -326,9 +345,10 @@ async function process(j:any){
           const missing=[];
           if(!logged.some((e:any)=>e.kind==='workout_snap'))missing.push('a workout snap');
           if(!logged.some((e:any)=>e.exercise_sets?.length) && !/walk|cardio|jog|run|swim|cycl|yoga|stretch/i.test(session))missing.push('your actual exercises and reps per set');
+          if(pendingExercises.length)missing.push('an update on '+pendingExercises.join(', ')+' (done, changed or skipped)');
           if(!hasEvidence)missing.push('your Apple Watch or fitness-app summary showing active calories, if you track them');
           if((reported||hasEvidence) && !missing.length){await finish();return;}
-          j.input.message=(reported||hasEvidence?'Workout logged.':j.input.followup?'How did today’s workout go? '+session:'Today’s workout: '+session)+
+          j.input.message=(reported||hasEvidence?'Workout logged.':pendingExercises.length?'I have part of your session logged.':j.input.followup?'How did today’s workout go? '+session:'Today’s workout: '+session)+
             (missing.length?' Send '+missing.join(', ')+'.':'')+((reported||hasEvidence)?'':' Tell me if you skip it or need a rest day.');
         }else{
           const dish=line?.split('|').map((s:string)=>s.trim()).find((s:string)=>s.toLowerCase().startsWith(slot.toLowerCase()+':'))?.slice(slot.length+1).trim();
@@ -418,10 +438,10 @@ async function process(j:any){
         continue;
       }
       let content=batch[i].linkOnly?batch[i].body:formatCoachText(batch[i].body);
-      if(['meal','workout'].includes(batch[i].kind))content=batch[i].body.replace(/^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday):\s*/gm,'\n$1\n').replace(/ *\| */g,'\n').trim();
+      if(['meal','workout'].includes(batch[i].kind))content=batch[i].body.replace(/^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday):[ \t]*/gm,'\n$1\n• ').replace(/[ \t]*[|;][ \t]*/g,'\n• ').trim();
       if(batch[i].kind==='meal')content='🍽️ Meal plan\n\n'+content;
       if(batch[i].kind==='workout')content='💪 Workout plan\n\n'+content;
-      if(boundary && i===0 && !batch[i].linkOnly && needsPhoto && c.coaching_processing_consent_at && (c.photo_consent_at || c.photo_skipped_at)){
+      if((boundary || draftedGreetingPeriod) && i===0 && !batch[i].linkOnly && needsPhoto && c.coaching_processing_consent_at && (c.photo_consent_at || c.photo_skipped_at)){
         const {data,error}=await db.rpc('required_starting_views',{client:c.client_key});
         if(!error && Array.isArray(data)){
           const views=['front','back','side'].filter(view=>data.includes(view));
@@ -438,7 +458,8 @@ async function process(j:any){
           if(aside)content=aside+'\n\n'+content;
         }catch{/* A missing reminder must never block the plan feedback question. */}
       }
-      const speech=!batch[i].textOnly && !['workout','meal'].includes(batch[i].kind) && !batch[i].hostedMedia && !j.input?.manual && !batch[i].linkOnly && c.voice_imessage && batch[i].kind!=='dashboard' ? spokenReply(content,Infinity) : null;
+      const daypartText=!j.input?.followup && ['Lunch','Dinner'].includes(j.input?.routine);
+      const speech=!daypartText && !batch[i].textOnly && !['workout','meal'].includes(batch[i].kind) && !batch[i].hostedMedia && !j.input?.manual && !batch[i].linkOnly && c.voice_imessage && batch[i].kind!=='dashboard' ? spokenReply(content,Infinity) : null;
       const voiceTurn=j.input?.voiceTurn;
       const eventKey=voiceTurn?'chat:'+voiceTurn:'job:'+j.id+':'+i;
       const voice=speech?await selectReplyVoice(db,c.client_key,c.creator_id,'imessage',eventKey):null;
@@ -473,6 +494,14 @@ async function process(j:any){
       if(j.input?.goalMilestone && !await goalStillCurrent()){await update({state:'done',lease:null});return;}
       if(await skipIfTakenOver())return;
       if(await holdForQuietHours())return;
+      if(j.kind==='friday' && i===0 && j.input.photoViews){
+        // An upload can finish while a voice note is being synthesized.
+        const set=await read(db.rpc('coach_photo_set',{client:c.client_key}));
+        if(!set?.missing?.length){await update({state:'done',lease:null});return;}
+        if((set.key==='starting')!==j.input.startingSet || set.missing.join(',')!==j.input.photoViews.join(',')){
+          await update({state:'queued',messages:null,lease:null,next_at:new Date()});return;
+        }
+      }
       await update({state:'sending'});
       sending=true;
       let response=await send(fields);
