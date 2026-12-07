@@ -18,6 +18,11 @@ if(!name){id('signup').hidden=true;id('status').textContent=privateTest?'Sign in
 else {
   id('heading').textContent = 'Start coaching with ' + name;
   id('signup').hidden=false;
+  if(!privateTest){
+    id('setup-reminder-copy').textContent='Text me up to two reminders if I don’t finish signing up for '+name+'’s coaching. Reply STOP anytime.';
+    id('setup-reminder-choice').hidden=false;
+    id('setup-reminders').checked=false;
+  }
   if(directTicket){
     id('mobile-label').hidden=true;
     id('mobile').disabled=true;
@@ -88,11 +93,13 @@ const saved=name && !directTicket && savedRegistration(slug,privateTest);
 if(saved)void resume(saved);
 id('signup').onsubmit=async e=>{
   e.preventDefault();
+  const reminderChoice=!privateTest && id('setup-reminders').checked===true;
+  const reminderArgs=reminderChoice?{reminder_version:'setup-reminders-v1'}:{};
   if(directTicket){
     id('submit').disabled=true;
     try {
       const ref=crypto.randomUUID();
-      const {data,error}=await publicDb.rpc('accept_direct_coaching_invite_with_visit',{browser_ref:ref,ticket:directTicket,page_slug:slug,consent:id('agree').checked,old_enough:id('age').checked});
+      const {data,error}=await publicDb.rpc(reminderChoice?'accept_direct_invite_with_reminder_choice':'accept_direct_coaching_invite_with_visit',{browser_ref:ref,ticket:directTicket,page_slug:slug,consent:id('agree').checked,old_enough:id('age').checked,...reminderArgs});
       if(error||!data)throw Error();
       rememberRegistration(slug,ref);
       location.replace('./onboarding/#'+encodeURIComponent(data));
@@ -106,7 +113,7 @@ id('signup').onsubmit=async e=>{
   if(!mobile){id('status').textContent='Check the selected country and enter your mobile number.';return;}
   id('submit').disabled=true;
   const ref=crypto.randomUUID();
-  const {error}=await (privateTest?db:publicDb).rpc(privateTest?'request_creator_self_test':'request_client_messaging',{page_slug:slug,mobile,consent:id('agree').checked,old_enough:id('age').checked,browser_ref:ref});
+  const {error}=await (privateTest?db:publicDb).rpc(privateTest?'request_creator_self_test':reminderChoice?'request_client_messaging_with_reminder_choice':'request_client_messaging',{page_slug:slug,mobile,consent:id('agree').checked,old_enough:id('age').checked,browser_ref:ref,...reminderArgs});
   if(error){id('status').textContent=privateTest && error.message.includes('signup mobile')?'Use the mobile number registered with this creator account.':'Messaging setup could not start. Please try again.';id('submit').disabled=false;return;}
   rememberRegistration(slug,ref,privateTest);
   clearTimeout(timer);await resume(ref);
