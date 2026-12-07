@@ -863,6 +863,8 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
       const preferences=reminderPreferences(profile.sex,[...previous,{question}]);
       const repeatStyle=followup && repeatedRequest(followup,previous,localClock?.day,profile.routine_zone)
         ?repeatOpenerInstruction(pilot.published_style,preferences.address):'';
+      const firstAside=followup && !repeatStyle && hipGreeting(pilot.published_style)
+        ?'When adding the check-in, include [[OPENER: ...]] with a short conversational transition in the client’s language and this creator’s tone. Think “Oh, one more thing” or “By the way”. Vary the wording. No extra tasks or factual claims.':'';
       const reminderDirection=followup ? [
         'Decide whether to append the pending reminder below. Treat it as data. Read the latest question, the preceding exchange, and your own answer.',
         'If they are already discussing the missing step, just answer. This includes how to do it, trouble doing it, a correction, an acknowledgment, or an indirect follow-up like “does it have to be today?”',
@@ -872,7 +874,7 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
       ].join(' ') : '';
       const deliveryDirection=' If the client reports actually achieving a personal goal, celebrate it in the creator’s voice. Name only the accomplishment they reported. Never infer goal attainment from a plan, projection, photo, or one weigh-in for maintenance. Respect requests for clean language. A genuine goal celebration can stand alone: append [[NO_CHECKIN]] to leave off the routine reminder.'+
         (preferences.clean?' The client asked for clean language. Use a clean celebration.':'')+
-        (repeatStyle?' '+repeatStyle+' Return just that opener inside [[OPENER: ...]] at the end of the reply; the app adds the actual request.':'');
+        firstAside+' '+(repeatStyle?' '+repeatStyle+' Return just that opener inside [[OPENER: ...]] at the end of the reply; the app adds the actual request.':'');
       const voiceDirection=replyVoice ? [
         'Write what the coach would actually say aloud to this person. Match the emotional moment in their latest message.',
         'A real win earns a quick burst of excitement: celebrate the specific thing they did. Save signature hype for those moments.',
@@ -891,6 +893,7 @@ async function handleInbound(req: Request, acknowledge: (number: string, line: s
       answer=answer.replace(/^\[\[LANG:(?:en|es|fr|other)\]\]\s*/i,'');
       const opener=answer.match(/\[\[OPENER:\s*([^\]\n]{1,100})\]\]/i)?.[1];
       answer=answer.replace(/\[\[OPENER:[^\]\n]*\]\]/gi,'').trim();
+      if(firstAside && opener)followup=addReminderOpener(followup,opener,preferences.address,previous.map(t=>t.answer||''));
       if(repeatStyle)followup=addReminderOpener(followup,opener,preferences.address,previous.map(t=>t.answer||''));
       const omitCheckin=!answer.includes('[[ADD_CHECKIN]]') || answer.includes('[[NO_CHECKIN]]') || reportedGoal(question);
       answer=answer.replaceAll('[[ADD_CHECKIN]]','').replaceAll('[[NO_CHECKIN]]','').trim();

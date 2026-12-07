@@ -1,3 +1,4 @@
+import {pendingPlanAside} from '../_shared/plan-aside.ts';
 import {prepareVoiceNote,selectReplyVoice} from '../coach-inbound/voice-note.ts';
 import {spokenReply,voiceLinks} from '../_shared/reply-speech.ts';
 import {hipGreeting,reminderPreferences} from '../_shared/personality.ts';
@@ -6,7 +7,7 @@ import {createClient} from 'npm:@supabase/supabase-js@2.49.8';
 import {activity,currentPlans,routineClock,generate,modelProfile,profileFields,photoPermissionLink,read} from './cycle.ts';
 import {formatCoachText,trainerInstructions} from './trainer.ts';
 
-type Message={kind:string,body:string,textOnly?:boolean,saveOnly?:boolean,withDashboard?:boolean,linkOnly?:boolean,hostedMedia?:string,linksPrepared?:boolean};
+type Message={planFeedback?:boolean,kind:string,body:string,textOnly?:boolean,saveOnly?:boolean,withDashboard?:boolean,linkOnly?:boolean,hostedMedia?:string,linksPrepared?:boolean};
 const say=(kind:string,body:string):Message=>({kind,body});
 const db=createClient(Deno.env.get('SUPABASE_URL')!,Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
 const textField={type:'STRING'};
@@ -114,7 +115,7 @@ async function dailyPlan(j:any,c:any,style:any):Promise<Message[]>{
   if(!completeWeek(plan,meal,slots)||plan.length>2200)throw Error('Incomplete daily plan');
   const reply:Message[]=[say('coach',result.intro||'Here’s your plan for the week.'),{kind:part,body:plan,textOnly:true}];
   if(j.input.directions)reply.push({kind:'coach',body:j.input.directions,linkOnly:true});
-  reply.push(say('coach',meal?'What do you think? Tell me what you like or what you’d change.':'When you start your first set, tell me the exercise. After each exercise send your reps and a snap. Do you use a watch or app that records active calories?'));
+  reply.push({kind:'coach',textOnly:true,planFeedback:true,body:'Does this '+part+' plan work for you, or what would you change?'});
   return reply;
 }
 
@@ -346,12 +347,12 @@ async function process(j:any){
     }else{
       batch=await messages(j,c,coach.published_style);
       if(!batch.length)batch.push(say('dashboard','View your dashboard'));
-      else if(!j.input?.goalMilestone && !j.input?.reportedWin)batch[batch.length-1].withDashboard=true;
+      else if(!batch.at(-1)?.planFeedback && !j.input?.goalMilestone && !j.input?.reportedWin)batch[batch.length-1].withDashboard=true;
     }
     // Attach one private dashboard per coaching batch, including the first photo request.
     if(j.kind!=='creator_message' && !j.input?.linkOnly){
       const last=batch.filter(message=>!message.saveOnly && !message.linkOnly && !message.hostedMedia).at(-1);
-      if(!boundary && last && last.kind!=='dashboard')last.withDashboard=true;
+      if(!boundary && last && !last.planFeedback && last.kind!=='dashboard')last.withDashboard=true;
     }
     if(!j.messages){
       const last=batch.at(-1);
@@ -391,6 +392,12 @@ async function process(j:any){
             content+=' I’m still missing your '+list+' starting '+(views.length===1?'photo.':'photos.');
           }
         }
+      }
+      if(batch[i].planFeedback && !batch.slice(i+1).some(item=>item.planFeedback)){
+        try{
+          const aside=await pendingPlanAside(db,c,coach.published_style,routineClock(c.routine_zone),await currentPlans(db,c.client_key),generate);
+          if(aside)content=aside+'\n\n'+content;
+        }catch{/* A missing reminder must never block the plan feedback question. */}
       }
       const speech=!batch[i].textOnly && !['workout','meal'].includes(batch[i].kind) && !batch[i].hostedMedia && !j.input?.manual && !batch[i].linkOnly && c.voice_imessage && batch[i].kind!=='dashboard' ? spokenReply(content,Infinity) : null;
       const voiceTurn=j.input?.voiceTurn;
