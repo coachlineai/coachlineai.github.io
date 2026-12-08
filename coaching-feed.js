@@ -1,4 +1,13 @@
 import {db} from './supabase-client.js';
+import {createClientsBadge} from './clients-sidebar-badge.js';
+let clientBadge;
+function clientsBadge(){
+  const badge=document.querySelector('#clients-unread');
+  if(!badge)return null;
+  return clientBadge??=createClientsBadge(badge,cursor=>db.rpc('creator_clients_sidebar_badge',cursor===undefined?{}:{through_id:cursor}));
+}
+export function acknowledgeClientsSidebar(){return clientsBadge()?.open();}
+
 
 const titles={
   meal_done:'Meal completed',workout_schedule:'Workout rescheduled',
@@ -15,16 +24,13 @@ function element(tag,text,className){
   return el;
 }
 export async function updateCoachingCounts(){
+  void clientsBadge()?.refresh();
   const [{data,error},leads,pilot,energy]=await Promise.all([db.rpc('creator_coaching_counts'),db.rpc('creator_page_leads'),db.rpc('pilot_dashboard_counts'),db.rpc('creator_daily_energy')]);
   const breakfast=document.querySelector('#breakfast-alert');
   if(breakfast && !energy.error){const count=energy.data.filter(c=>c.breakfast_missing).length;breakfast.hidden=!count;breakfast.textContent='Breakfast photo unlogged · '+count+(count===1?' client':' clients');}
   const leadCount=document.querySelector('#page-leads');
   if(leadCount&&!leads.error){leadCount.textContent=leads.data+' pending page '+(leads.data===1?'lead':'leads');leadCount.hidden=false;}
   if(error||!data)return;
-  const badge=document.querySelector('#clients-unread');
-  badge.textContent=data.unread;
-  badge.hidden=!data.unread;
-  badge.parentElement.setAttribute('aria-label',data.unread?'Clients, '+data.unread+' with new activity':'Clients');
   const launch=await db.rpc('creator_launch_counts');
   if(!launch.error && launch.data){
     const signups=launch.data.signups;

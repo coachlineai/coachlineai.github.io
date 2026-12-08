@@ -1,5 +1,5 @@
 import {dailyTargets,formatTarget} from './supabase/functions/_shared/nutrition.js?v=targets2';
-import {openCoachingFeed} from './coaching-feed.js?v=targets2';
+import {openCoachingFeed} from './coaching-feed.js?v=client-badge-1';
 import {db} from './supabase-client.js';
 import {escapeHtml as e} from './profile-render.js';
 
