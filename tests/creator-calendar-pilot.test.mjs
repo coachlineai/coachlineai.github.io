@@ -245,11 +245,12 @@ test('Coach Chat sends ordinary Gemini questions after rehearsing or booking in 
     if(body.action==='book'&&!rehearsal){await tick();return {status:'booked',meetUrl:'https://meet.google.com/abc-defg-hij'};}
     assert.fail('Unexpected Calendar request: '+body.action);
    };
-   let failOnce=true;
+   let failOnce=true,releaseReply;
    const db={functions:{invoke:async (name,{body})=>{
     assert.equal(name,'creator-ai-chat');chatCalls.push(body);
     if(body.action==='chat'){
      if(failOnce){failOnce=false;return {data:{error:'Please try again.'}};}
+     if(body.message==='Slow question')await new Promise(resolve=>{releaseReply=resolve;});
      history.push({id:body.requestId,question:body.message,answer:'Of course! What’s up?'});
     }
     return {data:{history:[...history]}};
@@ -287,6 +288,31 @@ test('Coach Chat sends ordinary Gemini questions after rehearsing or booking in 
    assert.equal(feed.contains(button),true);
    assert.equal(get('plus').disabled,false);
    assert.deepEqual(calendarCalls,rehearsal?['status','status']:['status','status','draft','book']);
+   type('Slow question');
+   const pending=submit();
+   assert.equal(input.disabled,false);
+   assert.equal(send.disabled,true);
+   type('Keep this next draft');
+   await submit();
+   assert.equal(chatCalls.at(-1).message,'Slow question');
+   releaseReply();await pending;
+   assert.equal(input.value,'Keep this next draft');
+   assert.equal(send.disabled,false);
+   type('Book a call with Kenny');
+   await submit();
+   assert.match(feed.textContent,/What day/);
+   type('What should I focus on today?');
+   await submit();
+   assert.equal(chatCalls.at(-1).message,'What should I focus on today?');
+   type('back to chat');
+   await submit();
+   assert.match(feed.textContent,/won’t book anything/);
+   for(const message of ['How do I book a call?','Write a draft to schedule a call with Kenny but don’t book it']){
+    const before=calendarCalls.length;
+    type(message);await submit();
+    assert.equal(chatCalls.at(-1).message,message);
+    assert.equal(calendarCalls.length,before);
+   }
   }finally{globalThis.document=oldDocument;globalThis.location=oldLocation;}
  }
 });
