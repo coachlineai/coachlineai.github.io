@@ -1,3 +1,4 @@
+import {dashboardOfferPreferences} from '../client-offer-preference.js?v=1';
 import {isRestDay,workoutSessions} from './workout.js?v=rest-1';
 import {renderJourney,renderPhotoGallery} from './journey.js?v=views3';
 import {dailyTargets,formatTarget} from './nutrition.js?v=targets2';
@@ -19,6 +20,7 @@ const date=s=>new Date(s+'T12:00:00');
 function shift(s,n){const d=date(s);d.setDate(d.getDate()+n);return local(d);}
 const fmt=(s,options)=>date(s).toLocaleDateString(undefined,options);
 const eventDay=e=>e.day||local(new Date(e.at));
+let offerFetched=false, offerState=null;
 let selected=today(), tab=tabFrom(params),monthOpen=false,filter='All',data=null,entry=null,loading=false;
 function el(parent,type,text,cls){const node=document.createElement(type);if(text!=null)node.textContent=text;if(cls)node.className=cls;parent.append(node);return node;}
 function btn(parent,text,action,cls='soft'){const b=el(parent,'button',text,cls);b.type='button';b.onclick=action;return b;}
@@ -221,13 +223,27 @@ function calendar(view){
  routine(view,selected,filter);if(filter!=='Workouts')plan(view,'meal',selected);if(filter!=='Meals')plan(view,'workout',selected);
  el(view,'h2','Logged that day');timeline(view,data.events.filter(e=>eventDay(e)===selected&&(filter==='Meals'?['meal_log','meal_done']:filter==='Workouts'?['burn','burn_estimate','workout_done','workout_details','workout_schedule']:['workout_schedule','meal_done','meal_log','burn','burn_estimate','workout_done','workout_details','review','checkin_note']).includes(e.kind)));
 }
+function showOfferCard(view){
+ if(preview||startingGallery||!data?.adult)return;
+ if(offerState)view.append(dashboardOfferPreferences(offerState,async(p_action,p_disclosure)=>{
+  const next=await rpc('client_creator_offer_preference',{p_source:'dashboard',p_action,p_disclosure});if(next)offerState=next;
+  return next;
+ }));
+ else if(!offerFetched){
+  offerFetched=true;
+  void rpc('client_creator_offer_preference',{p_source:'dashboard',p_action:'read'}).then(state=>{
+   if(!state)return;offerState=state;
+   if(tab==='Today'){const slot=$('#offers-slot');if(slot?.isConnected)showOfferCard(slot);}
+  }).catch(()=>{});
+ }
+}
 function render(){
  clearPhotos();const view=$('#view');view.replaceChildren();$('#section').textContent=tab;
  for(const b of document.querySelectorAll('[data-tab]'))b.setAttribute('aria-current',b.dataset.tab===(tab==='Photos'?'Progress':tab)?'page':'false');
  if(!data){$('#mobile-message').hidden=true;return;}
  const link=$('#message');link.hidden=!/^\+[1-9]\d{7,14}$/.test(data.phone||'');const mobile=$('#mobile-message');mobile.hidden=link.hidden;if(!link.hidden){link.href='sms:'+data.phone;mobile.href=link.href;}
  const galleryUI={el,btn,card,unit,eventDay,loadPhoto,openGallery:()=>go('Photos')};
- if(tab==='Today'){el(view,'p',fmt(today(),{weekday:'long',month:'long',day:'numeric'}),'date');el(view,'h1',data.name?'Today, '+data.name:'Today');if(data.adult)daily(view);routine(view,today());
+ if(tab==='Today'){el(view,'p',fmt(today(),{weekday:'long',month:'long',day:'numeric'}),'date');el(view,'h1',data.name?'Today, '+data.name:'Today');const offers=el(view,'div');offers.id='offers-slot';showOfferCard(offers);if(data.adult)daily(view);routine(view,today());
  if(data.goal)el(view,'p','Your goal · '+data.goal,'muted');if(data.adult)btn(view,'View weight and photos',()=>go('Progress'),'soft progress-shortcut');plan(view,'workout',today());plan(view,'meal',today());}
  else if(tab==='Calendar'){el(view,'h1','Calendar');calendar(view);}
  else if(tab==='Photos'&&data.adult){

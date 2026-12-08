@@ -22,10 +22,10 @@ async function refreshWorkouts(){
 setInterval(refreshWorkouts,60000);
 function routeDashboard() {
   if (!profile) return;
-  const route = location.hash.split('/')[0].slice(1);
-  const section = route === 'broadcasts' ? 'chat' : route === 'inbox' ? 'client-chats' : route;
+  const [route, subsection] = location.hash.slice(1).split('/');
+  const section = route === 'broadcasts' || (route === 'coach-chat' && subsection === 'broadcasts') ? 'chat' : route === 'inbox' ? 'client-chats' : route;
   const view = ['clients','income','coach','chat','coach-chat','client-chats','notifications','settings'].includes(section) ? section : 'home';
-  const title = view === 'client-chats' ? 'Client Chats' : view === 'coach-chat' ? 'Coach Chat' : view === 'chat' ? 'Broadcasts' : view === 'settings' ? 'Profile settings' : view === 'coach' ? 'AI Coach' : view[0].toUpperCase() + view.slice(1);
+  const title = view === 'client-chats' ? 'Client Chats' : view === 'coach-chat' ? 'Coach Chat' : view === 'chat' ? 'Coach Chat / Broadcasts' : view === 'settings' ? 'Profile settings' : view === 'coach' ? 'AI Coach' : view[0].toUpperCase() + view.slice(1);
   for (const id of ['home','income','clients','coach','chat','coach-chat','client-chats','notifications','settings']) {
     $('#' + id + '-view').hidden = id !== view;
   }
@@ -45,7 +45,7 @@ function routeDashboard() {
   if (view === 'income') { window.dispatchEvent(new Event('income-route')); $('#income-title').focus({preventScroll:true}); }
 }
 window.addEventListener('hashchange', routeDashboard);
-function show(title){if(title==='Coach Chat'){if(location.hash==='#coach-chat')routeDashboard();else location.hash='coach-chat';return;}if(title==='Profile settings'){location.hash='settings/profile';return;}if(['Income','Clients','AI Coach','Broadcasts','Client Chats','Notifications'].includes(title)){const hash='#'+(title==='Client Chats'?'client-chats':title==='AI Coach'?'coach':title==='Broadcasts'?'broadcasts':title.toLowerCase());if(location.hash===hash)routeDashboard();else location.hash=hash;return;}if(title==='My Page'){location.href='page-editor.html';return;}$('#panelTitle').textContent=title;const panel=$('#panel');panel.replaceChildren();panel.append(node('p',({Analytics:'Analytics will appear once tracking is connected.'})[title]||'This feature is not connected yet. You can edit and publish your creator page now.'));$('dialog').showModal();}
+function show(title){if(title==='Coach Chat'){if(location.hash==='#coach-chat')routeDashboard();else location.hash='coach-chat';return;}if(title==='Profile settings'){location.hash='settings/profile';return;}if(['Income','Clients','AI Coach','Broadcasts','Client Chats','Notifications'].includes(title)){const hash='#'+(title==='Client Chats'?'client-chats':title==='AI Coach'?'coach':title==='Broadcasts'?'coach-chat/broadcasts':title.toLowerCase());if(location.hash===hash)routeDashboard();else location.hash=hash;return;}if(title==='My Page'){location.href='page-editor.html';return;}$('#panelTitle').textContent=title;const panel=$('#panel');panel.replaceChildren();panel.append(node('p',({Analytics:'Analytics will appear once tracking is connected.'})[title]||'This feature is not connected yet. You can edit and publish your creator page now.'));$('dialog').showModal();}
 document.querySelectorAll('[data-open]').forEach(b=>b.onclick=()=>show(b.dataset.open));
 document.querySelectorAll('[data-copy]').forEach(b=>b.onclick=async()=>{try{await navigator.clipboard.writeText(publicLink(page));$('#notice').textContent='Page link copied. Publish your page before sharing it.';}catch{$('#notice').textContent=publicLink(page);}});
 $('#menu').onclick=()=>$('#menu').setAttribute('aria-expanded',document.body.classList.toggle('menu-open'));

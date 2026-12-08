@@ -1,10 +1,10 @@
 #coach-chat-view[hidden], .coach-chat-shell [hidden]{display:none!important}
-.coach-chat-header{display:flex;justify-content:space-between;align-items:flex-start;gap:1rem;flex-wrap:wrap;margin-bottom:1rem}
+.coach-chat-header{max-width:940px;margin-inline:auto;display:flex;justify-content:space-between;align-items:flex-start;gap:1rem;flex-wrap:wrap;margin-bottom:1rem}
 .coach-chat-header h1{margin:0 0 .3rem}
 .coach-chat-header p{margin:0;color:#645d79}
 .coach-chat-legacy{border:1px solid #ddd8ef;border-radius:12px;padding:.65rem .9rem;color:#4e35af;background:#fff;font-weight:750;text-decoration:none}
 .coach-chat-shell{max-width:940px;margin:auto;border:1px solid #e3dff0;border-radius:24px;background:#fff;display:flex;flex-direction:column;min-height:min(665px,76dvh);isolation:isolate}
-.coach-chat-top{display:flex;align-items:center;gap:.65rem;border-bottom:1px solid #eeeaf8;padding:1rem 1.2rem;color:#22193a;background:#fbf9ff;border-radius:24px 24px 0 0}
+.coach-chat-top{width:100%;box-sizing:border-box;display:flex;align-items:center;gap:.65rem;border-bottom:1px solid #eeeaf8;padding:1rem 1.2rem;color:#22193a;background:#fbf9ff;border-radius:24px 24px 0 0}
 .coach-chat-mark{display:grid;place-items:center;width:2.1rem;height:2.1rem;flex:none;border-radius:.75rem;background:#fbeb17;color:#28203e;font-size:1.2rem}
 .coach-chat-private{margin-left:auto;padding:.3rem .7rem;background:#ece8fa;border-radius:100px;font-size:.75rem;font-weight:750;color:#5038a2}
 .coach-chat-transcript{flex:1;display:flex;min-height:0;max-height:55dvh;flex-direction:column;overflow:auto;overscroll-behavior:contain;padding:1.15rem;color:#241d34}
@@ -22,7 +22,7 @@
 .coach-chat-bottom{border-top:1px solid #eeeaf8;padding:.75rem 1.1rem 1rem}
 .coach-chat-form{display:flex;gap:.65rem;align-items:flex-end;border:1px solid #ddd5ef;border-radius:22px;padding:.42rem .53rem .42rem .85rem;background:#fbf9ff}
 .coach-chat-form:focus-within{outline:2px solid #785fde;outline-offset:2px}
-.coach-chat-form textarea{flex:1;min-width:0;border:0;background:transparent;color:#261f39;font:inherit;resize:vertical;min-height:2rem;max-height:130px;outline:none;padding:.45rem .15rem}
+.coach-chat-form textarea{flex:1;min-width:0;border:0;background:transparent;color:#261f39;font:inherit;resize:none;min-height:2rem;max-height:130px;outline:none;padding:.45rem .15rem}
 .coach-chat-send{width:2.4rem;height:2.4rem;flex:none;border:0;border-radius:50%;background:#5339ba;color:white;font-size:1.3rem;cursor:pointer}
 .coach-chat-send:disabled{background:#dfd8f3;color:#675883;cursor:default}
 .coach-chat-bottom p{margin:.4rem .4rem 0;color:#665d79;font-size:.76rem}
@@ -41,4 +41,4 @@
 .coach-chat-attachment button{margin-left:auto}
 .coach-chat-plus:disabled{opacity:.55;cursor:not-allowed}
 
-@media(max-width:540px){.coach-chat-top{flex-wrap:wrap}.coach-chat-private{margin-left:0}}
+@media(max-width:540px){.coach-chat-top{gap:.5rem;padding:.65rem .75rem}.coach-chat-private{margin-left:auto}}

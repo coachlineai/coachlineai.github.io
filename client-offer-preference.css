@@ -1,0 +1,11 @@
+.text-options,.offer-card{margin:.6rem 0 1rem;padding:12px 14px;border:1px solid #e2dcf0;border-radius:14px;background:#fbf9ff;color:#29243c}
+.text-options{min-width:0}
+.text-options legend,.offer-card summary{font-weight:700;color:#4e37a6}
+.text-options label.text-option,.offer-card label.text-option{display:grid;grid-template-columns:20px 1fr;gap:10px;align-items:start;margin:.35rem 0;padding:6px 0;cursor:pointer}
+.text-options .text-option input,.offer-card .text-option input{width:17px;height:17px;margin:.25rem 0 0;accent-color:#5339ba}
+.text-option small{display:block;line-height:1.4;margin-top:2px;color:#59526b}
+.offer-card h2{font-size:1.05rem;margin:0}
+.offer-card p{margin:.35rem 0;font-size:.9rem}
+.offer-card summary{cursor:pointer}
+.offer-card [role=status]:empty{display:none}
+.offer-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:.45rem}

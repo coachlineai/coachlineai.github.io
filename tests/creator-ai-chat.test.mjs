@@ -47,7 +47,7 @@ test('real PostgreSQL storage isolates creators, rejects unrelated users and pre
 test('actual Edge handler only calls Gemini for an authorized creator and commits to that creator’s chat',async()=>{
  const tmp=await fs.mkdtemp(join(tmpdir(),'creator-chat-test-'));
  const orig=globalThis.fetch;
- let handler, active=true, actor=first, allow=true, calls=[], provider=[], rejectModel=false;
+ let handler, active=true, actor=first, allow=true, calls=[], provider=[], providerUrls=[], rejectModel=false, providerSequence=[];
  const history=new Map();
  const user={auth:{getUser:async()=>({data:{user:active?{id:actor}:null},error:null})},rpc:async()=>({data:allow,error:null})};
  const admin={
@@ -66,7 +66,8 @@ test('actual Edge handler only calls Gemini for an authorized creator and commit
   globalThis.Deno={env:{get:k=>({SUPABASE_URL:'https://example.test',SUPABASE_ANON_KEY:'anon',SUPABASE_SERVICE_ROLE_KEY:'service',GEMINI_API_KEY:'fixture'})[k]},serve:fn=>{handler=fn;}};
   globalThis.fetch=async (url,opts)=>{
     assert.match(String(url),/^https:\/\/generativelanguage.googleapis.com\//);
-    provider.push(JSON.parse(opts.body));
+    provider.push(JSON.parse(opts.body));providerUrls.push(String(url));
+    if(providerSequence.length){const next=providerSequence.shift();if(next)return next;}
     if(rejectModel)return new Response(null,{status:503});
     return Response.json({candidates:[{finishReason:'STOP',content:{parts:[{text:'Try a short warm-up.'}]}}]});
   };
@@ -93,6 +94,22 @@ test('actual Edge handler only calls Gemini for an authorized creator and commit
   actor=outsider;
   rejectModel=true;assert.equal((await send({...question,requestId:nonce})).status,503);
   assert.deepEqual(calls.slice(-2),['claim','release']);assert.equal(history.has(outsider),false);
+  rejectModel=false;
+  providerSequence=[Response.json({error:{status:'UNAVAILABLE'}},{status:503}),null];
+  const before=provider.length;
+  assert.equal((await send({...question,requestId:nonce})).status,200);
+  assert.equal(provider.length,before+2);
+  assert.notEqual(providerUrls.at(-2),providerUrls.at(-1));
+  assert.equal(provider.at(-1).generationConfig.thinkingConfig.thinkingLevel,'minimal');
+  providerSequence=[Response.json({candidates:[{finishReason:'SAFETY'}]}),null];
+  const blocked=provider.length;
+  assert.equal((await send({...question,requestId:requestId})).status,422);
+  assert.equal(provider.length,blocked+1);
+  providerSequence=[Response.json({error:{details:[{reason:'API_KEY_INVALID'}]}},{status:400}),null];
+  const invalid=provider.length;
+  assert.equal((await send({...question,requestId:requestId})).status,503);
+  assert.equal(provider.length,invalid+1);
+
  }finally{globalThis.fetch=orig;delete globalThis.Deno;delete globalThis.chatFixture;await fs.rm(tmp,{force:true,recursive:true});}
 });
 
@@ -114,7 +131,10 @@ test('creator-chat composer sends only private chat and keeps the request ID on 
  const html=await fs.readFile(new URL('../dashboard.html',import.meta.url),'utf8');
  const js=await fs.readFile(new URL('../dashboard.js',import.meta.url),'utf8');
  assert.match(html,/data-open="Coach Chat"/);
- assert.match(html,/href="#broadcasts">Manage broadcasts/);
+ assert.match(html,/href="#coach-chat\/broadcasts">Broadcasts/);
+ assert.doesNotMatch(html,/<button data-open="Broadcasts"/);
+ assert.doesNotMatch(html,/<header class="coach-chat-top"/);
+ assert.match(js,/route === 'coach-chat' && subsection === 'broadcasts'/);
  assert.match(html,/id="broadcast-form"/);
  assert.match(js,/if\(view==='coach-chat'\)openCreatorAiChat/);
  assert.match(raw,/invoke\('creator-ai-chat'/);

@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="referrer" content="no-referrer"><title>Your coaching profile · Coachline</title>
-<link rel="stylesheet" href="./summary.css"><style>
+<link rel="stylesheet" href="./summary.css"><link rel="stylesheet" href="../client-offer-preference.css?v=1"><style>
 *{box-sizing:border-box}body{margin:0;color:#201e29;background:#f7f7fa;font:16px/1.45 Inter,system-ui,sans-serif}main{background:white;max-width:620px;margin:clamp(0px,5vh,52px) auto;padding:32px clamp(22px,5vw,54px);border:1px solid #e6e4eb;border-radius:30px;display:flex;flex-direction:column;min-height:min(790px,90dvh)}header,nav,label.option{display:flex;align-items:center}header{gap:8px;font-weight:750;letter-spacing:-.5px}header b{background:#6556ef;color:white;border-radius:50%;width:27px;text-align:center;font-size:19px}nav{gap:16px;margin:34px 0 20px}button,input{font:inherit}button{cursor:pointer}.back{border:0;border-radius:50%;height:44px;width:44px;background:#f4f3f7;font-size:22px}.back:disabled{opacity:.38}.track{height:4px;flex:1;background:#eeedf1;border-radius:8px;overflow:hidden}.fill{height:100%;background:#24212b;transition:width .2s}small{color:#706b7a}h1{letter-spacing:-.052em;line-height:1.07;font-size:clamp(34px,6vw,49px);margin:12px 0}p{color:#655f6e;margin:0 0 20px}form{display:flex;flex:1;flex-direction:column}.fields{margin:auto 0;padding:32px 0}.fields.name{margin:0}.name label{display:grid;gap:6px;color:#5d5766;font-size:14px}.name input{font-size:20px;border:1.5px solid #b8b5c0;border-radius:16px;padding:16px;width:100%}label.option{gap:14px;cursor:pointer;border:1px solid #dedce4;border-radius:16px;padding:13px 16px;margin:10px 0;min-height:68px}.option:has(:checked){box-shadow:inset 0 0 0 1px #25212d;border-color:#25212d;background:#faf9fc}.symbol{width:39px;height:39px;border-radius:50%;display:grid;place-items:center;background:#f5f4f8;font-size:20px}.option strong,.option small{display:block}.option input{margin-left:auto;width:20px;height:20px;accent-color:#24212b}.next,.return{background:#211e29;color:white;border:0;border-radius:99px;padding:16px 24px;font-weight:650;text-align:center;text-decoration:none}.next:disabled{background:#d6d4da;color:#55505c;cursor:default}footer{margin-top:auto;display:grid;gap:10px}#status{color:#655f6e;font-size:14px}button:focus-visible,a:focus-visible,input:focus-visible{outline:3px solid #7566ea;outline-offset:3px}[hidden]{display:none!important}@media(max-width:640px){body{background:white}main{border:0;border-radius:0;margin:0;min-height:100dvh;padding:24px 22px max(20px,env(safe-area-inset-bottom))}nav{margin-top:25px}}
 @media(prefers-reduced-motion:reduce){.fill{transition:none}}
 .fields.referrals{padding:10px 0 20px}.referrals label.option{min-height:52px;margin:7px 0;padding:7px 14px}
@@ -36,6 +36,7 @@ h1 em,.estimate em{color:#6452c7;font-style:normal}.confetti{position:fixed;inse
 <main><header><b aria-hidden="true">✦</b> Coachline</header><nav aria-label="Onboarding progress"><button class="back" type="button" aria-label="Previous step">←</button><div class="track"><div class="fill"></div></div><small id="step"></small></nav><form><h1 tabindex="-1"></h1><p id="hint"></p><div class="fields"></div><footer><span role="status" id="status"></span><button class="next">Continue</button><a class="return" hidden href="sms:+16177106179">Return to Messages</a></footer></form></main>
 <dialog aria-labelledby="age-title" aria-describedby="age-description"><h2 id="age-title">Coachline is for adults 18 and older</h2><p id="age-description">You can start coaching once you turn 18. If you entered the wrong birthday, tap OK to start again.</p><button class="next" type="button" autofocus>OK</button></dialog>
 <script type="module">
+import {offerCheckbox,offerCopy} from "../client-offer-preference.js?v=1";
 import {nutritionEstimate,macroTargets} from '../progress/nutrition.js?v=goals1';
 import {prepareSummary,renderSummary} from './summary.js?v=goals1';
 const $=s=>document.querySelector(s);
@@ -43,7 +44,7 @@ const params=new URLSearchParams(location.hash.slice(1));
 const reviewOnly=params.has('review');
 const ticket=reviewOnly?params.get('review'):location.hash.slice(1);
 const consentStep=22;
-let dailyReminderOptIn=false;
+let dailyReminderOptIn=false, offerOptIn=false,offerSaveFailed=false;
 let assignedTrainer='your assigned fitness trainer';
 const sources=['TikTok','X','Google','YouTube','Instagram'].map(name=>[name,'<img width="25" height="25" src="../assets/referrals/'+name.toLowerCase()+'.svg" alt="">']).concat([['Friend or family','❤️'],['Other','💬']]);
 const yesNo=[['Yes','✓'],['No','−']];
@@ -429,10 +430,15 @@ function render(){
    box.onchange=()=>{answers[consentStep]=box.checked?'progress-photos-v2':'';$('form .next').disabled=!box.checked;};
    label.append(box,copy);fields.append(label);
    if(!reviewOnly){
+     const group=document.createElement('fieldset');group.className='text-options';
+     const title=document.createElement('legend');title.textContent='Optional texts';
      const reminders=document.createElement('label'),opt=document.createElement('input');
-     opt.type='checkbox';opt.checked=dailyReminderOptIn;opt.onchange=()=>{dailyReminderOptIn=opt.checked;};
-     reminders.append(opt,document.createTextNode('Text me daily meal and workout check-ins, including a follow-up for missing logs. I can turn these off in my dashboard.'));
-     fields.append(reminders);
+     reminders.className='text-option';opt.type='checkbox';opt.checked=dailyReminderOptIn;opt.onchange=()=>{dailyReminderOptIn=opt.checked;};
+     const description=document.createElement('span'),heading=document.createElement('strong'),help=document.createElement('small');
+     heading.textContent='Text me daily check-ins';help.textContent='Meal and workout reminders, plus follow-ups for missing logs. Turn them off anytime in your dashboard.';
+     description.append(heading,help);reminders.append(opt,description);group.append(title,reminders);
+     if(ticket && assignedTrainer!=='your assigned fitness trainer')group.append(offerCheckbox(assignedTrainer,offerOptIn,value=>{offerOptIn=value;}).label);
+     fields.append(group);
    }
    const detail=document.createElement('p');detail.textContent='Fitted workout clothes are fine. You can keep your face out of the picture. You can leave setup before paying or text PHOTOS OFF later to withdraw permission for future photo use.';fields.append(detail);
  }
@@ -541,9 +547,17 @@ async function finishSetup(){
  if(!response.ok||await response.json()!==true)throw Error();
  const zone=Intl.DateTimeFormat().resolvedOptions().timeZone;
  if(zone)await fetch(endpoint+'set_initial_routine',{method:'POST',headers,body:JSON.stringify({ticket,zone,reminders:dailyReminderOptIn})}).catch(()=>{});
+ if(offerOptIn && assignedTrainer!=='your assigned fitness trainer'){
+   // Optional preference never blocks onboarding or starts delivery.
+   try{
+     const result=await fetch(endpoint+'client_creator_offer_preference',{method:'POST',headers,signal:AbortSignal.timeout(3500),body:JSON.stringify({ticket,p_source:'onboarding',p_action:'enable',p_disclosure:offerCopy(assignedTrainer)})});
+     offerSaveFailed=!result.ok||(await result.json())?.enabled!==true;
+   }catch{offerSaveFailed=true;}
+ }
  void attachPageClick();
   });
   back.disabled=false;btn.hidden=false;showSummary();
+  if(offerSaveFailed)$('#status').textContent='Your optional offers preference didn’t save. You can set it later in your dashboard.';
  }catch{
   render();$('#status').textContent='Your answers are still here. Try saving again, or ask your coach for a fresh link.';
   btn.hidden=false;back.disabled=false;
