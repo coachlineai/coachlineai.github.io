@@ -107,19 +107,26 @@ function select(id,fromLink){
   renderList();
   if(id)refreshThread();
 }
+function takeoverControl(chat,busy){
+  if(chat.manual)return {label:'Resume AI replies',disabled:busy};
+  if(chat.verified===false)return {label:'Takeover unavailable',disabled:true};
+  if(chat.eligible!==true)return {label:'Waiting for client text',disabled:true};
+  return {label:'Take over to reply',disabled:busy};
+}
 function updateControls(){
   const d=detail;if(!d)return;
   by('chat-name').textContent=d.name||'Client';
   by('chat-initials').textContent=initials(d.name||'Client');
   by('chat-mode').textContent=d.manual?'You’re handling this chat':'AI coach is replying';
   by('chat-mode').className=d.manual?'manual-mode':'ai-mode';
-  by('chat-takeover').textContent=d.manual?'Resume AI replies':'Take over chat';
-  by('chat-takeover').disabled=busy || (!d.manual && d.verified===false);
+  const control=takeoverControl(d,busy);
+  by('chat-takeover').textContent=control.label;
+  by('chat-takeover').disabled=control.disabled;
   by('chat-takeover').setAttribute('aria-pressed',String(d.manual));
   const writable=Boolean(d.manual&&d.eligible);
   by('reply-text').disabled=!writable||busy;
   by('send-direct').disabled=!writable||busy||!by('reply-text').value.trim();
-  by('reply-hint').textContent=d.verified===false?'This number must be verified and have texting permission.':!d.eligible?'Wait for this client to text asking for help before replying.':d.manual?'The AI is paused for this client.':'Take over this chat to reply yourself.';
+  by('reply-hint').textContent=d.verified===false?'Takeover requires a verified number with texting permission.':!d.eligible?(d.manual?'The AI is paused. Resume AI replies, or wait for this client to text asking for help.':'You can take over and reply after this client texts asking for help. AI replies stay on until then.'):d.manual?'The AI is paused for this client.':'Take over this chat to reply yourself.';
 }
 function renderMessages(messages,prepend){
   const scroller=stream.parentElement,oldHeight=scroller.scrollHeight,oldTop=scroller.scrollTop;
@@ -202,7 +209,7 @@ by('older-chats').onclick=()=>{if(more)refreshThread(true);};
 by('history-source').onclick=()=>{source=currentSource==='sendblue'?'recorded':'auto';refreshThread();};
 by('reply-text').oninput=e=>{const text=e.target.value;drafts.set(selected,{text});updateControls();};
 by('chat-takeover').onclick=async()=>{
-  if(busy||!detail)return;
+  if(!detail||takeoverControl(detail,busy).disabled)return;
   const id=selected,manual=!detail.manual;
   busy=true;threadVersion++;updateControls();feedback('');
   try{
