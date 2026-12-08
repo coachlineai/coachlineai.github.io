@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><meta name="robots" content="noindex,nofollow"><title>Connect Google Calendar | Coachline</title></head>
+<body>
+<main><h1>Google Calendar</h1><p id="connection-status" role="status">Finishing the connection…</p><a href="./dashboard.html#coach-chat">Back to Coach Chat</a></main>
+<script type="module">
+ const data=new URLSearchParams(location.search);
+ const code=data.get('code'),state=data.get('state');
+ history.replaceState(null,'',location.pathname);
+ const status=document.querySelector('#connection-status');
+ if(!code||!state||data.has('error')){
+   status.textContent='Google Calendar wasn’t connected. You can try again from Coach Chat.';
+ }else{
+   try{
+     const {db}=await import('./supabase-client.js');
+     const {data:result,error}=await db.functions.invoke('creator-calendar',{body:{action:'complete',code,state}});
+     if(error||!result?.connected)throw Error();
+     location.replace('./dashboard.html?calendar=connected#coach-chat');
+   }catch{status.textContent='Couldn’t finish the Google connection. Return to the same signed-in Coach Chat and start again.';}
+ }
+</script>
+</body></html>

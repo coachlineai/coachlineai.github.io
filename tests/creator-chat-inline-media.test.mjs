@@ -7,7 +7,8 @@ test('the + picker keeps each photo with its caption and confirms it inline, inc
  const html=await fs.readFile(new URL('../dashboard.html',import.meta.url),'utf8');
  const css=await fs.readFile(new URL('../creator-ai-chat.css',import.meta.url),'utf8');
  const {document}=parseHTML(html);
- const saved=globalThis.document;
+ const saved=globalThis.document, savedLocation=globalThis.location;
+ globalThis.location=new URL('https://pilot.example.test/dashboard.html#coach-chat');
  const attempts=[];
  let finish;
  globalThis.document=document;
@@ -20,7 +21,7 @@ test('the + picker keeps each photo with its caption and confirms it inline, inc
  }}};
  try{
   const raw=await fs.readFile(new URL('../creator-ai-chat.js',import.meta.url),'utf8');
-  const {openCreatorAiChat}=await import('data:text/javascript;base64,'+Buffer.from(raw.replace(/^import .*?;\n/,'const db=globalThis.inlineCoachFixture;\n')).toString('base64'));
+  const {openCreatorAiChat}=await import('data:text/javascript;base64,'+Buffer.from(raw.replace(/^import .*coach-calendar.*;\n/gm, '').replace(/^import .*?;\n/,'const db=globalThis.inlineCoachFixture; const mountCalendarChat=()=>null; const calendarRequest=()=>{};\n')).toString('base64'));
   const el=id=>document.querySelector('#creator-chat-'+id);
   let picker=0;el('file').click=()=>picker++;
   openCreatorAiChat();await new Promise(setImmediate);
@@ -50,5 +51,5 @@ test('the + picker keeps each photo with its caption and confirms it inline, inc
   assert.match(el('messages').textContent,/frame|framing/);
   assert.match(el('messages').textContent,/Try framing it/);
   assert.match(css,/@media\(max-width:540px\)[\s\S]+max-height:30dvh/);
- }finally{globalThis.document=saved;delete globalThis.inlineCoachFixture;}
+ }finally{globalThis.document=saved;globalThis.location=savedLocation;delete globalThis.inlineCoachFixture;}
 });

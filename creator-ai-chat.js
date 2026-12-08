@@ -1,4 +1,6 @@
 import {db} from './supabase-client.js';
+import {mountCalendarChat} from './coach-calendar-chat.js?v=rehearsal-1';
+import {calendarRequest} from './coach-calendar-api.js?v=1';
 
 export function createCreatorChat({request, paint, uuid=()=>crypto.randomUUID()}) {
   const state={history:[],pending:null,busy:false,ready:false,error:''};
@@ -62,7 +64,7 @@ export function openCreatorAiChat(){
   };
   const get=id=>section.querySelector('#creator-chat-'+id);
   const plus=get('plus'), menu=get('menu'), files=get('file'), attachment=get('attachment');
-  let selected=null, previewUrl='', latest={};
+  let selected=null, previewUrl='', latest={}, calendar=null;
   const recentAttachments=new Map();
   const el=(tag,copy)=>Object.assign(document.createElement(tag),{textContent:copy});
   const button=(copy,fn)=>Object.assign(el('button',copy),{type:'button',onclick:fn});
@@ -118,6 +120,11 @@ export function openCreatorAiChat(){
     return data;
   }
   plus.onclick=()=>menuOpen(menu.hidden);
+  const calendarOption=get('calendar'),calendarHost=get('calendar-log');
+  if(calendarOption&&calendarHost){
+    calendar=mountCalendarChat({host:calendarHost,trigger:calendarOption,invoke:calendarRequest,navigate:url=>location.assign(url),
+      show:()=>{starter.hidden=true;},scroll:()=>{menuOpen(false);scroll.scrollTop=scroll.scrollHeight;},connectedReturn:new URLSearchParams(location.search).get('calendar')==='connected'});
+  }
   get('pick').onclick=()=>{menuOpen(false);files.click();};
   menu.onkeydown=e=>{if(e.key==='Escape'){menuOpen(false);plus.focus();}};
   document.addEventListener('click',e=>{if(!menu.hidden&&!menu.parentElement.contains(e.target))menuOpen(false);});
@@ -140,7 +147,7 @@ export function openCreatorAiChat(){
         add('you',state.pending,selected?{file:selected,url:previewUrl,hasCaption:Boolean(input.value.trim())}:null);
         add('coach','Thinking…');
       }
-      starter.hidden=!!(state.history.length||state.pending);
+      starter.hidden=!!(state.history.length||state.pending||calendarHost?.childElementCount);
       status.textContent=state.error||(!state.ready&&state.busy?'Loading your private chat…':'');
       retry.hidden=state.ready||!state.error;
       latest=state;sync();
@@ -157,7 +164,11 @@ export function openCreatorAiChat(){
   });
   form.onsubmit=async e=>{
     e.preventDefault();
-    if(send.disabled)return;
+    if(send.disabled||calendar?.busy())return;
+    if(!selected&&calendar?.accepts(input.value)){
+      const value=input.value;input.value='';sync();
+      await calendar.submit(value);input.focus();return;
+    }
     if(await controller.submit(input.value,selected)){input.value='';select(null);}
     if(!input.disabled)input.focus();
   };

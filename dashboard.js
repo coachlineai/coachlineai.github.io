@@ -1,4 +1,6 @@
-import {openCreatorAiChat} from './creator-ai-chat.js?v=inline-4';
+import {openCreatorAiChat} from './creator-ai-chat.js?v=calendar-rehearsal-1';
+import {configureCalendarSettings} from './coach-calendar-chat.js?v=rehearsal-1';
+import {calendarRequest} from './coach-calendar-api.js?v=1';
 import {showCreatorContact} from './creator-contact.js?v=clienttest1';
 import {acknowledgeClientsSidebar,startCoachingCounts} from './coaching-feed.js?v=client-badge-1';
 import {setupPrivateCall} from './creator-call.js?v=settings-2';
@@ -70,4 +72,4 @@ for (const selector of ['#phone', '#coach-contact']) {
   renderClientTest($(selector), slug, Boolean(published.error), page.slug);
 }
 void showCreatorContact(db, $('#creator-contact'), slug);
-if(result.error)throw result.error;profile=result.data;$('h1').textContent='Welcome back, '+profile.full_name;initSettings(user,profile);setupPrivateCall().catch(()=>{document.querySelector('#private-coach-call [role=status]').textContent='Could not load call settings. Refresh and try again.';});startCoachingCounts();const updateIncome=initIncome();initBilling(user,updateIncome);initCoach(user.id);routeDashboard();document.body.classList.remove('locked');}}catch(e){$('#notice').textContent=e.message;document.body.classList.remove('locked');document.querySelectorAll('[data-open],[data-copy]').forEach(b=>b.disabled=true);}
+if(result.error)throw result.error;profile=result.data;$('h1').textContent='Welcome back, '+profile.full_name;initSettings(user,profile);configureCalendarSettings($('#calendar-integration'),calendarRequest);setupPrivateCall().catch(()=>{document.querySelector('#private-coach-call [role=status]').textContent='Could not load call settings. Refresh and try again.';});startCoachingCounts();const updateIncome=initIncome();initBilling(user,updateIncome);initCoach(user.id);routeDashboard();document.body.classList.remove('locked');}}catch(e){$('#notice').textContent=e.message;document.body.classList.remove('locked');document.querySelectorAll('[data-open],[data-copy]').forEach(b=>b.disabled=true);}

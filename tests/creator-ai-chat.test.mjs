@@ -118,7 +118,7 @@ test('actual Edge handler only calls Gemini for an authorized creator and commit
 
 test('creator-chat composer sends only private chat and keeps the request ID on retry',async()=>{
  const raw=await fs.readFile(new URL('../creator-ai-chat.js',import.meta.url),'utf8');
- const {createCreatorChat}=await import('data:text/javascript;base64,'+Buffer.from(raw.replace(/^import .*?;\n/, 'const db={};\n')).toString('base64'));
+ const {createCreatorChat}=await import('data:text/javascript;base64,'+Buffer.from(raw.replace(/^import .*coach-calendar.*;\n/gm, '').replace(/^import .*?;\n/, 'const db={};\n')).toString('base64'));
  let fail=true;const acts=[],views=[];
  const c=createCreatorChat({uuid:()=>requestId,paint:s=>views.push(s),request:async req=>{
    acts.push(req);
