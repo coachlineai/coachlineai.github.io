@@ -4,7 +4,7 @@ export function mountCalendarChat({host,trigger,invoke,navigate,show,scroll,conn
  const el=(tag,text)=>Object.assign(document.createElement(tag),{textContent:text});
  const button=(label,onClick)=>Object.assign(el('button',label),{type:'button',onclick:onClick});
  function add(role,text){
-  const row=el('div','');row.className='coach-chat-row coach-chat-row--'+role;
+  const row=el('div','');row.className='coach-chat-row coach-chat-row--calendar coach-chat-row--'+role;
   const who=el('span',role==='you'?'You':'Coachline AI');who.className='coach-chat-speaker';
   const bubble=el('div',text);bubble.className='coach-chat-bubble';
   row.append(who,bubble);host.append(row);show();scroll();return bubble;
@@ -66,9 +66,10 @@ export function mountCalendarChat({host,trigger,invoke,navigate,show,scroll,conn
    pending=row;
    row.append(el('p','Test audience: Kenny only'),el('p',summary({...parsed.draft,recipient:'Kenny'})),el('p','Google isn’t connected. Nothing will be booked or sent.'));
    const simulate=button('Simulate booking',()=>{
-    simulate.disabled=true;
+    simulate.disabled=true;simulate.textContent='Booking simulated';
     add('coach','Rehearsal complete. No Calendar event, Meet link, or text was created.');
    });
+   simulate.className='calendar-chat-simulate';
    row.append(simulate);active=false;scroll();return;
   }
   const preview=await invoke({action:'draft',...parsed.draft});
