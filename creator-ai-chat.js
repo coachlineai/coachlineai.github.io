@@ -47,18 +47,23 @@ export function openCreatorAiChat(){
   const send=section.querySelector('#creator-chat-send');
   const retry=section.querySelector('#creator-chat-retry');
   const starter=section.querySelector('#creator-chat-empty');
-  const add=(role,text)=>{
+  const add=(role,text,media=null)=>{
     const wrapper=document.createElement('div');
     wrapper.className='coach-chat-row coach-chat-row--'+role;
     const label=document.createElement('span');label.className='coach-chat-speaker';
     label.textContent=role==='you'?'You':'Coachline AI';
-    const bubble=document.createElement('p');bubble.className='coach-chat-bubble';
-    bubble.textContent=text;
+    const bubble=document.createElement(media?'div':'p');
+    bubble.className='coach-chat-bubble'+(media?' coach-chat-bubble--media':'');
+    if(media){
+      bubble.append(preview(media.file,media.url,false));
+      if(media.hasCaption && text)bubble.append(el('p',text));
+    }else bubble.textContent=text;
     wrapper.append(label,bubble);feed.append(wrapper);
   };
   const get=id=>section.querySelector('#creator-chat-'+id);
   const plus=get('plus'), menu=get('menu'), files=get('file'), attachment=get('attachment');
   let selected=null, previewUrl='', latest={};
+  const recentAttachments=new Map();
   const el=(tag,copy)=>Object.assign(document.createElement(tag),{textContent:copy});
   const button=(copy,fn)=>Object.assign(el('button',copy),{type:'button',onclick:fn});
   function menuOpen(visible){menu.hidden=!visible;plus.setAttribute('aria-expanded',String(visible));}
@@ -66,21 +71,37 @@ export function openCreatorAiChat(){
     const unavailable=!latest.ready||latest.busy;
     input.disabled=plus.disabled=unavailable;
     files.disabled=unavailable;
+    attachment.hidden=!selected||Boolean(latest.pending);
     send.disabled=unavailable||!(input.value.trim()||selected);
   }
-  function preview(){
-    const tag=selected?.type.startsWith('video/')?'video':'img';
-    if(!selected || /heic|heif/i.test(selected.type+' '+selected.name))return null;
-    const item=el(tag,'');item.src=previewUrl;
-    if(tag==='img')item.alt='Selected photo';
-    else{item.controls=true;item.playsInline=true;}
-    return item;
+  function preview(file,url,compact){
+    const video=file.type.startsWith('video/')||/\.(mp4|mov)$/i.test(file.name);
+    const media=el(video?'video':'img','');
+    media.className='coach-chat-media-content';
+    if(video){media.controls=!compact;media.playsInline=true;media.preload='metadata';}
+    else {media.alt=compact?'Selected photo':file.name;media.decoding='async';}
+    media.onerror=()=>{if(media.isConnected)media.replaceWith(el('span',file.name));};
+    media.src=url;
+    return media;
+  }
+  function rememberAttachment(id,file,hasCaption){
+    if(recentAttachments.has(id))return;
+    recentAttachments.set(id,{file,hasCaption,url:URL.createObjectURL(file)});
+    // Local previews are temporary and bounded; chat does not archive the original file.
+    while(recentAttachments.size>4){
+      const [old,last]=recentAttachments.entries().next().value;
+      URL.revokeObjectURL(last.url);recentAttachments.delete(old);
+    }
   }
   function select(file){
     if(previewUrl)URL.revokeObjectURL(previewUrl);
     selected=file;previewUrl=file?URL.createObjectURL(file):'';files.value='';
     attachment.replaceChildren();attachment.hidden=!file;
-    if(file){const thumb=preview();if(thumb)attachment.append(thumb);attachment.append(el('span',file.name),button('Remove',()=>{if(!latest.busy)select(null);}));}
+    if(file){
+      const remove=button('×',()=>{if(!latest.busy){select(null);input.focus();}});
+      remove.setAttribute('aria-label','Remove attachment');
+      attachment.append(preview(file,previewUrl,true),el('span',file.name),remove);
+    }
     sync();
   }
   async function request(body){
@@ -93,6 +114,7 @@ export function openCreatorAiChat(){
       throw Error(detail?.error||'Couldn’t reach your private chat. Try again.');
     }
     if(data?.error)throw Error(data.error);
+    if(file&&data?.history?.some(turn=>turn.id===payload.requestId))rememberAttachment(payload.requestId,file,Boolean(input.value.trim()));
     return data;
   }
   plus.onclick=()=>menuOpen(menu.hidden);
@@ -104,17 +126,20 @@ export function openCreatorAiChat(){
     if(!file.size||file.size>8*1024*1024||!/\.(jpe?g|png|webp|heic|heif|mp4|mov)$/i.test(file.name)){
       files.value='';status.textContent='Choose a JPG, PNG, WebP, HEIC, MP4 or MOV up to 8 MB.';return;
     }
-    select(file);status.textContent='';
+    select(file);status.textContent='';input.focus();
   };
   controller=createCreatorChat({
     request,
     paint(state){
       feed.replaceChildren();
       for(const turn of state.history){
-        if(typeof turn.question==='string')add('you',turn.question);
+        if(typeof turn.question==='string')add('you',turn.question,recentAttachments.get(turn.id));
         if(typeof turn.answer==='string')add('coach',turn.answer);
       }
-      if(state.pending){add('you',state.pending);add('coach','Thinking…');}
+      if(state.pending){
+        add('you',state.pending,selected?{file:selected,url:previewUrl,hasCaption:Boolean(input.value.trim())}:null);
+        add('coach','Thinking…');
+      }
       starter.hidden=!!(state.history.length||state.pending);
       status.textContent=state.error||(!state.ready&&state.busy?'Loading your private chat…':'');
       retry.hidden=state.ready||!state.error;

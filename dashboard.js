@@ -1,4 +1,4 @@
-import {openCreatorAiChat} from './creator-ai-chat.js?v=private-release-1';
+import {openCreatorAiChat} from './creator-ai-chat.js?v=inline-4';
 import {showCreatorContact} from './creator-contact.js?v=clienttest1';
 import {acknowledgeClientsSidebar,startCoachingCounts} from './coaching-feed.js?v=client-badge-1';
 import {setupPrivateCall} from './creator-call.js?v=settings-2';
