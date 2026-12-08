@@ -82,6 +82,9 @@ test('actual Edge handler only calls Gemini for an authorized creator and commit
   const ok=await send(question);assert.equal(ok.status,200);assert.match((await ok.json()).history[0].answer,/warm-up/);
   assert.deepEqual(calls,['claim','finish','release']);assert.equal(provider.length,1);
   assert.match(provider[0].systemInstruction.parts[0].text,/no real client records/);
+  assert.match(provider[0].systemInstruction.parts[0].text,/one client or for everyone eligible/);
+  assert.match(provider[0].systemInstruction.parts[0].text,/never approval to send/);
+  assert.match(provider[0].systemInstruction.parts[0].text,/cannot read billing/);
   actor=second;
   assert.deepEqual((await (await send({action:'history'})).json()).history,[]);
   const media=new FormData();
@@ -131,7 +134,8 @@ test('creator-chat composer sends only private chat and keeps the request ID on 
  const html=await fs.readFile(new URL('../dashboard.html',import.meta.url),'utf8');
  const js=await fs.readFile(new URL('../dashboard.js',import.meta.url),'utf8');
  assert.match(html,/data-open="Coach Chat"/);
- assert.match(html,/href="#coach-chat\/broadcasts">Broadcasts/);
+ assert.doesNotMatch(html,/href="#coach-chat\/broadcasts">Broadcasts/);
+ assert.match(html,/Draft a client message/);
  assert.doesNotMatch(html,/<button data-open="Broadcasts"/);
  assert.doesNotMatch(html,/<header class="coach-chat-top"/);
  assert.match(js,/route === 'coach-chat' && subsection === 'broadcasts'/);
