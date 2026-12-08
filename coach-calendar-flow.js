@@ -42,7 +42,11 @@ function timeFrom(text,standalone){
  return String(h).padStart(2,'0')+':'+String(m).padStart(2,'0');
 }
 const isName=name=>typeof name==='string'&&/^[\p{L}\p{N}][\p{L}\p{N} .’'\-]{0,59}$/u.test(name)&&!/^(all|all clients|everyone|clients|group)$/i.test(name);
-export function wantsCalendar(text){return /\b(?:schedule|book|set up|create|make)\b[^.!?]{0,45}\b(?:call|meeting|appointment|google meet)\b/i.test(text);}
+export function wantsCalendar(text){
+ const command=text.trim().replace(/^(?:hey(?: coach)?|hi|hello|whassup)[,!]?\s+/i,'');
+ if(/\b(?:don['’]?t|do not|without)\s+(?:actually\s+)?(?:book|schedule|create|set up|make)\b/i.test(command))return false;
+ return /^(?:(?:please\s+)|(?:(?:can|could|would|will) you\s+(?:please\s+)?)|(?:i (?:want|need|would like) (?:you )?to\s+)|(?:let['’]s\s+))?(?:schedule|book|set up|create|make)\b[^.!?]{0,45}\b(?:call|meeting|appointment|google meet)\b/i.test(command);
+}
 export function calendarDraftFrom(text,prior={},now=Date.now(),fallbackZone='America/New_York'){
  const proposed={...prior};const region=text.match(/\b(Eastern|Central|Mountain|Pacific)(?: time)?\b/i)?.[1]?.toLowerCase();
  const zone=text.match(/\b[A-Za-z_]+\/[A-Za-z_]+(?:\/[A-Za-z_]+)?\b/)?.[0]||zoneAliases[text.match(/\b(ET|EST|EDT|CT|CST|CDT|MT|MST|MDT|PT|PST|PDT|UTC)\b/i)?.[0]?.toUpperCase()]||({eastern:zoneAliases.ET,central:zoneAliases.CT,mountain:zoneAliases.MT,pacific:zoneAliases.PT})[region];
