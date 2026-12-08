@@ -1,5 +1,5 @@
-import {openCreatorAiChat} from './creator-ai-chat.js?v=calendar-rehearsal-1';
-import {configureCalendarSettings} from './coach-calendar-chat.js?v=rehearsal-1';
+import {openCreatorAiChat} from './creator-ai-chat.js?v=calendar-rehearsal-3';
+import {configureCalendarSettings} from './coach-calendar-chat.js?v=rehearsal-3';
 import {calendarRequest} from './coach-calendar-api.js?v=1';
 import {showCreatorContact} from './creator-contact.js?v=clienttest1';
 import {acknowledgeClientsSidebar,startCoachingCounts} from './coaching-feed.js?v=client-badge-1';

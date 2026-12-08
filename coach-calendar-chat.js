@@ -1,10 +1,12 @@
-import {calendarDraftFrom,summary,wantsCalendar} from './coach-calendar-flow.js?v=1';
-export function mountCalendarChat({host,trigger,invoke,navigate,show,scroll,connectedReturn=false,tz=()=>Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC'}){
+import {calendarDraftFrom,summary,wantsCalendar} from './coach-calendar-flow.js?v=2';
+export function mountCalendarChat({host,trigger,invoke,navigate,show,scroll,connectedReturn=false,focusInput=()=>{},tz=()=>Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC'}){
  let active=false,busy=false,eligible=false,rehearsal=false,values={},pending=null;
  const el=(tag,text)=>Object.assign(document.createElement(tag),{textContent:text});
  const button=(label,onClick)=>Object.assign(el('button',label),{type:'button',onclick:onClick});
+ const exitCommand=/^\s*(?:cancel(?: booking)?|stop|exit|back to chat)\s*[.!]?\s*$/i;
+ const chatQuestion=text=>/^\s*(?:how (?:do|can|should)|what (?:should|is|are|do|can)|why|who (?:is|are)|can i ask|tell me|explain|help me|write|draft)\b/i.test(text);
  function add(role,text){
-  const row=el('div','');row.className='coach-chat-row coach-chat-row--'+role;
+  const row=el('div','');row.className='coach-chat-row coach-chat-row--calendar coach-chat-row--'+role;
   const who=el('span',role==='you'?'You':'Coachline AI');who.className='coach-chat-speaker';
   const bubble=el('div',text);bubble.className='coach-chat-bubble';
   row.append(who,bubble);host.append(row);show();scroll();return bubble;
@@ -36,12 +38,12 @@ export function mountCalendarChat({host,trigger,invoke,navigate,show,scroll,conn
    active=true;values={expect:'recipient'};pending=null;
    if(rehearsal)add('coach','Rehearsal only. Google isn’t connected, so there’s no real booking or Meet link.');
    if(text)await advance(text);
-   else add('coach','One client or everyone eligible? This pilot only supports one client. Say “Kenny Friday at 6 p.m. Eastern” to try it.');
+   else add('coach','One client or everyone eligible? This pilot only supports one client. Say “Kenny Friday at 6 p.m. Eastern” to try it, or “back to chat” to leave scheduling.');
   }catch(e){add('coach',e.message);}
   finally{busy=false;}
  }
  async function advance(text){
-  if(/^\s*(cancel|stop|exit)\s*$/i.test(text)){
+  if(exitCommand.test(text)){
    active=false;values={};if(pending){pending.remove();pending=null;}
    add('coach','Okay, I won’t book anything.');return;
   }
@@ -66,9 +68,11 @@ export function mountCalendarChat({host,trigger,invoke,navigate,show,scroll,conn
    pending=row;
    row.append(el('p','Test audience: Kenny only'),el('p',summary({...parsed.draft,recipient:'Kenny'})),el('p','Google isn’t connected. Nothing will be booked or sent.'));
    const simulate=button('Simulate booking',()=>{
-    simulate.disabled=true;
+    simulate.disabled=true;simulate.textContent='Booking simulated';
     add('coach','Rehearsal complete. No Calendar event, Meet link, or text was created.');
+    focusInput();
    });
+   simulate.className='calendar-chat-simulate';
    row.append(simulate);active=false;scroll();return;
   }
   const preview=await invoke({action:'draft',...parsed.draft});
@@ -113,7 +117,7 @@ export function mountCalendarChat({host,trigger,invoke,navigate,show,scroll,conn
  });
  return {
   busy:()=>busy,
-  accepts:text=>active||(eligible&&wantsCalendar(text)),
+  accepts:text=>(eligible&&wantsCalendar(text))||(active&&(exitCommand.test(text)||!chatQuestion(text))),
   async submit(text){
    if(busy||!text.trim())return;
    if(!active)return await begin(text);
