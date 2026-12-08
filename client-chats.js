@@ -114,12 +114,12 @@ function updateControls(){
   by('chat-mode').textContent=d.manual?'You’re handling this chat':'AI coach is replying';
   by('chat-mode').className=d.manual?'manual-mode':'ai-mode';
   by('chat-takeover').textContent=d.manual?'Resume AI replies':'Take over chat';
-  by('chat-takeover').disabled=busy;
+  by('chat-takeover').disabled=busy || (!d.manual && d.verified===false);
   by('chat-takeover').setAttribute('aria-pressed',String(d.manual));
   const writable=Boolean(d.manual&&d.eligible);
   by('reply-text').disabled=!writable||busy;
   by('send-direct').disabled=!writable||busy||!by('reply-text').value.trim();
-  by('reply-hint').textContent=!d.eligible?'Replies require a verified, opted-in paying client.':d.manual?'The AI is paused for this client.':'Take over this chat to reply yourself.';
+  by('reply-hint').textContent=d.verified===false?'This number must be verified and have texting permission.':!d.eligible?'Wait for this client to text asking for help before replying.':d.manual?'The AI is paused for this client.':'Take over this chat to reply yourself.';
 }
 function renderMessages(messages,prepend){
   const scroller=stream.parentElement,oldHeight=scroller.scrollHeight,oldTop=scroller.scrollTop;

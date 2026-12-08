@@ -1,4 +1,4 @@
-import {openClientChats} from './client-chats.js?v=2';
+import {openClientChats} from './client-chats.js?v=verified-takeover-1';
 import {db} from './supabase-client.js';
 
 const by=id=>document.getElementById(id);
