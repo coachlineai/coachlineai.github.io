@@ -1,5 +1,5 @@
 import {db} from './supabase-client.js';
-import {mountCalendarChat} from './coach-calendar-chat.js?v=rehearsal-1';
+import {mountCalendarChat} from './coach-calendar-chat.js?v=rehearsal-2';
 import {calendarRequest} from './coach-calendar-api.js?v=1';
 
 export function createCreatorChat({request, paint, uuid=()=>crypto.randomUUID()}) {
@@ -60,12 +60,13 @@ export function openCreatorAiChat(){
       bubble.append(preview(media.file,media.url,false));
       if(media.hasCaption && text)bubble.append(el('p',text));
     }else bubble.textContent=text;
-    wrapper.append(label,bubble);feed.append(wrapper);
+    wrapper.append(label,bubble);feed.append(wrapper);return wrapper;
   };
   const get=id=>section.querySelector('#creator-chat-'+id);
   const plus=get('plus'), menu=get('menu'), files=get('file'), attachment=get('attachment');
   let selected=null, previewUrl='', latest={}, calendar=null;
-  const recentAttachments=new Map();
+  const recentAttachments=new Map(), renderedTurns=new Map();
+  let transientRows=[];
   const el=(tag,copy)=>Object.assign(document.createElement(tag),{textContent:copy});
   const button=(copy,fn)=>Object.assign(el('button',copy),{type:'button',onclick:fn});
   function menuOpen(visible){menu.hidden=!visible;plus.setAttribute('aria-expanded',String(visible));}
@@ -120,9 +121,9 @@ export function openCreatorAiChat(){
     return data;
   }
   plus.onclick=()=>menuOpen(menu.hidden);
-  const calendarOption=get('calendar'),calendarHost=get('calendar-log');
-  if(calendarOption&&calendarHost){
-    calendar=mountCalendarChat({host:calendarHost,trigger:calendarOption,invoke:calendarRequest,navigate:url=>location.assign(url),
+  const calendarOption=get('calendar');
+  if(calendarOption){
+    calendar=mountCalendarChat({host:feed,trigger:calendarOption,invoke:calendarRequest,navigate:url=>location.assign(url),
       show:()=>{starter.hidden=true;},scroll:()=>{menuOpen(false);scroll.scrollTop=scroll.scrollHeight;},connectedReturn:new URLSearchParams(location.search).get('calendar')==='connected'});
   }
   get('pick').onclick=()=>{menuOpen(false);files.click();};
@@ -138,23 +139,39 @@ export function openCreatorAiChat(){
   controller=createCreatorChat({
     request,
     paint(state){
-      feed.replaceChildren();
-      for(const turn of state.history){
-        if(typeof turn.question==='string')add('you',turn.question,recentAttachments.get(turn.id));
-        if(typeof turn.answer==='string')add('coach',turn.answer);
+      for(const row of transientRows)row.remove();
+      transientRows=[];
+      // Append only unseen turns. Repainting the whole feed would move Gemini replies
+      // above the appointment and destroy the calendar's in-chat controls.
+      const current=new Set();
+      state.history.forEach((turn,index)=>{
+        const key=turn.id??'legacy:'+index;
+        current.add(key);
+        if(renderedTurns.has(key))return;
+        const rows=[];
+        if(typeof turn.question==='string')rows.push(add('you',turn.question,recentAttachments.get(turn.id)));
+        if(typeof turn.answer==='string')rows.push(add('coach',turn.answer));
+        renderedTurns.set(key,rows);
+      });
+      for(const [key,rows] of renderedTurns){
+        if(current.has(key))continue;
+        for(const row of rows)row.remove();
+        renderedTurns.delete(key);
       }
       if(state.pending){
-        add('you',state.pending,selected?{file:selected,url:previewUrl,hasCaption:Boolean(input.value.trim())}:null);
-        add('coach','Thinking…');
+        transientRows=[
+          add('you',state.pending,selected?{file:selected,url:previewUrl,hasCaption:Boolean(input.value.trim())}:null),
+          add('coach','Thinking…')
+        ];
       }
-      starter.hidden=!!(state.history.length||state.pending||calendarHost?.childElementCount);
+      starter.hidden=feed.childElementCount>0;
       status.textContent=state.error||(!state.ready&&state.busy?'Loading your private chat…':'');
       retry.hidden=state.ready||!state.error;
       latest=state;sync();
       scroll.scrollTop=scroll.scrollHeight;
     }
   });
-  input.oninput=sync;
+  input.oninput=input.onchange=input.onfocus=sync;
   input.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();if(!send.disabled)form.requestSubmit();}};
   retry.onclick=()=>controller.load();
   starter.querySelectorAll('[data-chat-example]').forEach(button=>button.onclick=()=>{
@@ -164,12 +181,18 @@ export function openCreatorAiChat(){
   });
   form.onsubmit=async e=>{
     e.preventDefault();
-    if(send.disabled||calendar?.busy())return;
-    if(!selected&&calendar?.accepts(input.value)){
-      const value=input.value;input.value='';sync();
+    sync();
+    if(send.disabled)return;
+    const value=input.value, file=selected??undefined;
+    if(!file&&calendar?.accepts(value)){
+      if(calendar.busy()){
+        status.textContent='One sec, I’m still preparing the booking.';
+        return;
+      }
+      status.textContent='';input.value='';sync();
       await calendar.submit(value);input.focus();return;
     }
-    if(await controller.submit(input.value,selected)){input.value='';select(null);}
+    if(await controller.submit(value,file)){input.value='';select(null);}
     if(!input.disabled)input.focus();
   };
   void controller.load();
