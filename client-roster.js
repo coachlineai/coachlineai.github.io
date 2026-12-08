@@ -8,6 +8,15 @@ const price=new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'});
 let generation=0;
 let timer,removeMark;
 let query='',status='',sort='recent',view='overview';
+let billing;
+window.addEventListener('creator-billing-updated',event=>{billing=event.detail;});
+export function rosterPayment(client,billing,now=Date.now()){
+  if(client.payment!=='Paid'||client.plan!=='year')return client.payment;
+  const matches=row=>row.client_id===client.id;
+  if(billing?.trials?.some(t=>matches(t)&&t.plan===client.plan&&t.active&&Date.parse(t.end)>now))return 'Free trial';
+  if(billing?.payments?.some(p=>matches(p)&&p.paid>p.refunded&&['Paid','Partially refunded'].includes(p.status)))return 'Paid';
+  return 'Access active';
+}
 const label=text=>e(String(text??''));
 export function leaveRoster(){generation++;clearInterval(timer);removeMark?.();}
 export async function liveRoster(owner,preview){
@@ -22,7 +31,7 @@ export async function liveRoster(owner,preview){
       </div>
       <div class="roster-tools">
         <label>Search clients<input type="search" placeholder="Name or last 4 digits"></label>
-        <label>Payment status<select data-filter><option value="">All clients</option><option>Sandbox payment</option><option>Paid</option><option>Awaiting payment</option><option>Ended</option></select></label>
+        <label>Payment status<select data-filter><option value="">All clients</option><option>Sandbox payment</option><option>Paid</option><option>Free trial</option><option>Access active</option><option>Awaiting payment</option><option>Ended</option></select></label>
         <label>Sort by<select data-sort><option value="recent">Recently joined</option><option value="az">Name A to Z</option><option value="za">Name Z to A</option></select></label>
       </div>
       <div data-results aria-live="polite">Loading clients…</div>
@@ -51,15 +60,16 @@ export async function liveRoster(owner,preview){
   }
   const cell=(title,html)=>`<td data-label="${title}">${html}</td>`;
   function overviewCells(c){
-    const tone=({'Paid':'paid','Awaiting payment':'pending','Sandbox payment':'sandbox'})[c.payment]||'neutral';
-    const statusText=c.payment==='Awaiting payment'?'Pending':c.payment==='Sandbox payment'?'Sandbox':c.payment;
-    const plan=c.plan?`<small>${label(labels[c.plan])} · ${label(price.format(c.amount/100))}</small>`:'';
+    const payment=rosterPayment(c,billing);
+    const tone=({'Paid':'paid','Awaiting payment':'pending','Sandbox payment':'sandbox'})[payment]||'neutral';
+    const statusText=payment==='Awaiting payment'?'Pending':payment==='Sandbox payment'?'Sandbox':payment;
+    const plan=c.plan?`<small>${label(labels[c.plan])} · ${label(price.format(c.amount/100))}${payment==='Free trial'?' after trial':''}</small>`:'';
     const pdf=c.onboarding_completed_at?`<button data-pdf="${label(c.id)}">Open PDF</button>`:
       '<button disabled aria-label="Open PDF unavailable until onboarding is complete">Open PDF</button><small>Onboarding incomplete</small>';
     const activity=c.report?`${label(c.report.status)}<small>${label(new Date(c.report.reported_at).toLocaleString())}</small>`:'—';
     const photo=c.photo==='Received'?`<button data-photo="${label(c.id)}">View photo</button>`:label(c.photo||'—');
     return cell('Coaching goal',label(c.mission||'—')+'<small>'+label(c.goal)+'</small>')+
-      cell('Latest activity',activity+(c.energy?.burned!=null?'<small>🔥 '+label(c.energy.burned)+' kcal burned today'+(c.energy.estimated?' · estimated':'')+'</small>':'')+(c.onboarding_completed_at?`<small><button data-feed="${label(c.id)}">View activity</button></small>`:''))+cell('Payment',c.payment?`<span class="payment-tag ${tone}" title="${label(c.payment)}">${label(statusText)}</span>${plan}`:'—')+
+      cell('Latest activity',activity+(c.energy?.burned!=null?'<small>🔥 '+label(c.energy.burned)+' kcal burned today'+(c.energy.estimated?' · estimated':'')+'</small>':'')+(c.onboarding_completed_at?`<small><button data-feed="${label(c.id)}">View activity</button></small>`:''))+cell('Payment',payment?`<span class="payment-tag ${tone}" title="${label(payment)}">${label(statusText)}</span>${plan}`:'—')+
       cell('Before photos',photo)+cell('Onboarding',pdf);
   }
   function nutritionCells(c){
@@ -70,7 +80,7 @@ export async function liveRoster(owner,preview){
       cell('Breakfast photo',c.energy?.breakfast_missing?'Unlogged':'—');
   }
   function render(){
-    const matches=rows.filter(c=>(!status||c.payment===status) && (c.name+' '+c.digits).toLowerCase().includes(query.trim().toLowerCase()));
+    const matches=rows.filter(c=>(!status||rosterPayment(c,billing)===status) && (c.name+' '+c.digits).toLowerCase().includes(query.trim().toLowerCase()));
     if(sort!=='recent')matches.sort((a,b)=>(sort==='az'?1:-1)*String(a.name).localeCompare(String(b.name)));
     const count=root.querySelector('[data-count]');
     count.textContent=String(rows.length);count.hidden=false;
@@ -112,7 +122,12 @@ export async function liveRoster(owner,preview){
     if(run!==generation)return;
     const mark=event=>{if(unread.delete(event.detail))render();};
     window.addEventListener('coaching-read',mark);
-    removeMark=()=>window.removeEventListener('coaching-read',mark);
+    const updateBilling=()=>{if(run===generation)render();};
+    window.addEventListener('creator-billing-updated',updateBilling);
+    removeMark=()=>{
+      window.removeEventListener('coaching-read',mark);
+      window.removeEventListener('creator-billing-updated',updateBilling);
+    };
     timer=setInterval(()=>{if(!document.hidden&&!root.hidden&&!document.querySelector('dialog[open]'))fetchRows().catch(()=>{});},30000);
     search.oninput=()=>{query=search.value;render();};
     filter.onchange=()=>{status=filter.value;render();};

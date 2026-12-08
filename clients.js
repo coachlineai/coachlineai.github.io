@@ -1,4 +1,4 @@
-import {liveRoster,leaveRoster} from './client-roster.js?v=report-4';
+import {liveRoster,leaveRoster} from './client-roster.js?v=trial-status1';
 import { escapeHtml as e } from './profile-render.js';
 
 const periods = ['Morning','Afternoon','Evening'];
