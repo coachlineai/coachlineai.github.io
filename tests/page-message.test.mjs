@@ -19,7 +19,12 @@ test('public message links greet the creator and record the referral separately 
     button.click();number.click();
     assert.deepEqual(sent[0],sent[1]);
     assert.equal(sent[0].page_slug,'matthias');
-    assert.equal(button.href,'./join.html?coach=matthias');
+    assert.equal(button.href,'sms:+12025550101?body='+encodeURIComponent('Whassup Mathias 👋'));
+    for(const [greeting,expected] of [['Whassup Matthias','Whassup Mathias 👋'],['Whassup Mathias 👋','Whassup Mathias 👋'],['Whassup Matthias (@matthias)','Whassup Mathias (@matthias) 👋']]){
+      const page=link();
+      wirePageMessage({querySelectorAll:()=>[page]},'matthias','Matthias McKinnon',{line:'+12025550101',greeting});
+      assert.equal(page.href,'sms:+12025550101?body='+encodeURIComponent(expected));
+    }
     const direct=link();
     wirePageMessage({querySelectorAll:()=>[direct]},'whitney','Whitney',{line:'+12025550101',greeting:'Whassup Whitney'});
     assert.equal(direct.href,'sms:+12025550101?body=Whassup%20Whitney');
@@ -28,7 +33,7 @@ test('public message links greet the creator and record the referral separately 
     const another=link();wirePageMessage({querySelectorAll:()=>[another]},'another-creator','  Zoë Adams  ');another.click();
     assert.notEqual(sent.at(-1).click_id,sent[0].click_id);
     assert.equal(saved.get('coachline-last-page-click'),sent.at(-1).click_id);
-    assert.equal(another.href,'./join.html?coach=another-creator');
+    assert.equal(another.href,'sms:+12025550101?body='+encodeURIComponent('Whassup Zoë (@another-creator)'));
   }finally{globalThis.fetch=originalFetch;delete globalThis.localStorage;}
 });
 

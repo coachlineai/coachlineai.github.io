@@ -13,14 +13,18 @@ demo.innerHTML=`<div><small>TESTER</small><strong>Demo card •••• 4242</s
 plans.after(demo);
 const legacy=params.has('week');
 const receiptStorage=()=>{try{return sessionStorage;}catch{return null;}};
-let ticket=params.get('intake'), offer=params.get('offer');
+let paymentOnly=params.has('pay');
+let ticket=paymentOnly?params.get('pay'):params.get('intake'), offer=paymentOnly?null:params.get('offer');
 try {
   if(ticket||offer){
-    sessionStorage.setItem('coachline-checkout-resume',ticket||'');
+    sessionStorage.setItem('coachline-text-payment',paymentOnly?ticket:'');
+    sessionStorage.setItem('coachline-checkout-resume',paymentOnly?'':ticket||'');
     sessionStorage.setItem('coachline-offer-resume',offer||'');
   }else if(!location.hash || params.has('preview')){
-    ticket=sessionStorage.getItem('coachline-checkout-resume');
-    offer=sessionStorage.getItem('coachline-offer-resume');
+    const resume=!params.has('preview')&&sessionStorage.getItem('coachline-text-payment');
+    paymentOnly=!!resume;
+    ticket=resume||sessionStorage.getItem('coachline-checkout-resume');
+    offer=paymentOnly?null:sessionStorage.getItem('coachline-offer-resume');
   }
 } catch { /* Personal links still work when browser storage is unavailable. */ }
 let needsConsent=false, submitting=false, tester=false;
@@ -37,7 +41,7 @@ function checkoutUrl(value){
 async function billing(action,extra={}){
   const r=await fetch('https://kvpngwwaemdjwchslcov.supabase.co/functions/v1/creator-billing',{
     method:'POST',headers:{'Content-Type':'application/json',apikey:'sb_publishable_Ls2Da1rHiPIT8VR-9RbSGw_FkS_ofgL'},
-    body:JSON.stringify({action:(offer?'offer-':'intake-')+action,ticket,offer,liveCheckout:true,...extra})
+    body:JSON.stringify({action:(paymentOnly?'text-':offer?'offer-':'intake-')+action,ticket,offer,liveCheckout:true,...extra})
   });
   const data=await r.json();
   if(!r.ok)throw Object.assign(new Error(data.error||'Couldn’t load your coach’s plans.'),{changed:data.changed});
@@ -123,7 +127,11 @@ async function load(){
     document.querySelector('h1').textContent=tester?'Tester checkout':'Choose your plan';
     waitingForVerification=Boolean(result.verificationPending);
     document.querySelector('#retry').hidden=!waitingForVerification;
-    if(result.reviewPhotos){location.replace('./onboarding/#review='+encodeURIComponent(ticket)+'&next=plans');return 'redirecting';}
+    if(result.reviewPhotos){
+      if(!paymentOnly){location.replace('./onboarding/#review='+encodeURIComponent(ticket)+'&next=plans');return 'redirecting';}
+      available=false;pay.hidden=true;pay.disabled=true;
+      note.textContent='Return to Messages and text JOIN for a fresh payment link.';return;
+    }
     const messages=document.querySelector('#messages');
     const hasLine=/^\+[1-9]\d{7,14}$/.test(result.coachPhone);
     if(hasLine)messages.href='sms:'+result.coachPhone;
@@ -137,7 +145,7 @@ async function load(){
     if(!tester && (result.live!==true || result.tester || result.simulation))throw Error('Checkout is unavailable. Reopen your personal link from Messages.');
     // Leave ordinary pricing intact; only the private Edge Function can authorize this offer.
     let nextStarter=null;
-    if(!tester&&STARTER_OFFER_PUBLISHED&&!offer&&validStarterTicket(ticket)&&result.available===true&&!result.verificationPending&&result.prices?.week===799&&supportsStarterReceipts(receiptStorage())){
+    if(!paymentOnly&&!tester&&STARTER_OFFER_PUBLISHED&&!offer&&validStarterTicket(ticket)&&result.available===true&&!result.verificationPending&&result.prices?.week===799&&supportsStarterReceipts(receiptStorage())){
       const starterQuote=await starterRequest('quote',{ticket},fetch).catch(()=>null);
       if(starterQuote?.eligible!==false&&validStarterOffer(starterQuote?.starterOffer))nextStarter=starterQuote.starterOffer;
     }
@@ -146,7 +154,7 @@ async function load(){
     if(!selectedByClient&&!requestedPlan&&!starterOffer&&nextStarter)selected='week';
     starterOffer=nextStarter;
     needsConsent=available;document.querySelector('#optin').hidden=!needsConsent;
-    if(result.verificationPending){note.textContent='Finish messaging verification from your coach’s page. Your checkout will unlock here automatically.';document.querySelector('#retry').hidden=false;draw();return;}
+    if(result.verificationPending){note.textContent='Your number is still being verified. Your checkout will unlock here automatically.';document.querySelector('#retry').hidden=false;draw();return;}
     document.querySelector('#messages').hidden=available;
     note.textContent=tester?'Example checkout only. No card information is collected.':available?'Secure payment through Stripe.':(ticket?'Your profile is saved. ':'')+'Your coach is still setting up payments.';
   }else{

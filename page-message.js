@@ -16,7 +16,12 @@ export function wirePageMessage(doc,slug,displayName,entry){
     contact.replaceChildren(cta);links=[cta];
   }
   if(!links.length)return;
-  const sms=messageHref(entry);
+  const sms=messageHref(entry,slug);
+  // A directory outage must not send a first-time visitor through registration.
+  const first=String(displayName||'').trim().split(/\s+/)[0];
+  const current=links[0]?.getAttribute?.('href')?.match(/^sms:(\+[1-9]\d{7,14})$/)?.[1];
+  const fallback=first && current && /^[a-z0-9-]+$/.test(slug)
+    ? messageHref({line:current,greeting:'Whassup '+first+(slug==='matthias'?'':' (@'+slug+')')},slug) : '';
   if(!sms)void restoreMessagingLink(links,slug).catch(()=>{});
   const key='coachline-page-lead:'+slug;
   let id=crypto.randomUUID();
@@ -26,7 +31,11 @@ export function wirePageMessage(doc,slug,displayName,entry){
     else localStorage.setItem(key,id);
   }catch{/* The link still works when storage is unavailable. */}
   for(const link of links){
-    link.href=sms || clientJoinPath(slug);
+    if(sms||fallback)link.href=sms||fallback;
+    else{
+      link.removeAttribute?.('href');
+      link.textContent='Messaging unavailable. Please refresh.';
+    }
     link.addEventListener('click',()=>{
       try { localStorage.setItem('coachline-last-page-click',id); } catch {}
       fetch(SUPABASE_URL+'/rest/v1/rpc/record_creator_page_click',{
@@ -47,10 +56,22 @@ async function restoreMessagingLink(links,slug){
     publicDb.rpc('client_registration_greeting',{browser_ref:ref})
   ]);
   if(!/^\+[1-9]\d{7,14}$/.test(line.data)||!greeting.data)return;
-  for(const link of links)link.href='sms:'+line.data+'?body='+encodeURIComponent(greeting.data);
+  for(const link of links){
+    link.href='sms:'+line.data+'?body='+encodeURIComponent(withWave(greeting.data,slug));
+    if(link.textContent==='Messaging unavailable. Please refresh.')link.textContent='Message your coach';
+  }
 }
 
-export function messageHref(entry){
+function withWave(greeting,slug){
+  // Keep the existing page handle intact when two coaches share a name.
+  if(slug==='matthias'){
+    const handle=String(greeting).match(/\s+\(@matthias\)/i)?.[0]||'';
+    return 'Whassup Mathias'+handle+' 👋';
+  }
+  return /^whassup\s+matt?hias(?:\s|$)/iu.test(greeting) && !greeting.includes('👋')
+    ? greeting.trim()+' 👋' : greeting;
+}
+export function messageHref(entry,slug){
   if(!/^\+[1-9]\d{7,14}$/.test(entry?.line) || !entry.greeting)return '';
-  return 'sms:'+entry.line+'?body='+encodeURIComponent(entry.greeting);
+  return 'sms:'+entry.line+'?body='+encodeURIComponent(withWave(entry.greeting,slug));
 }
