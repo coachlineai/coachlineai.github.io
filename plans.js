@@ -33,6 +33,7 @@ const consent=document.querySelector('#agree'), starterConsent=document.querySel
 const starterOptIn=document.querySelector('#starter-optin'), starterAck=document.querySelector('#starter-ack');
 consent.onchange=starterConsent.onchange=()=>showTerms();
 const requestedPlan=params.get('plan');
+let weekOffer=null;
 let prices, starterOffer=null, available=false, selected=requestedPlan==='week'?'week':'year', selectedByClient=false;
 const currency=cents=>new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(cents/100);
 const titles={year:'Annual coaching',week:'Weekly coaching'};
@@ -48,19 +49,36 @@ async function billing(action,extra={}){
   if(!r.ok)throw Object.assign(new Error(data.error||'Couldn’t load your coach’s plans.'),{changed:data.changed});
   return data;
 }
+// Only the checkout service can authorize this price on a personal text link.
+// Unrecognized terms block checkout instead of silently switching to the regular amount.
+function readWeekOffer(result){
+  const q=result.weekOffer;
+  if(q==null)return null;
+  if(!paymentOnly||result.prices?.week!==799||q.approved!==true||q.firstCents!==199||
+     q.days!==7||q.currency!=='usd'||q.trialDays!==0||typeof q.afterWeek!=='string'||
+     !/^((Then |Automatically )?renews at \$7\.99 (a|per) week until cancel(?:l)?ed\.|Access ends after (seven|7) days\. No automatic renewal\.)$/i.test(q.afterWeek))
+    throw Error('These terms have changed. Ask your coach for a new link.');
+  return q;
+}
+const selectedWeek=()=>selected==='week'?weekOffer:null;
 const selectedStarter=()=>selected==='week'?starterOffer:null;
-function canCheckout(){return available&&!submitting&&(!needsConsent||consent.checked)&&(!selectedStarter()||starterConsent.checked);}
+function canCheckout(){return available&&!submitting&&(!needsConsent||consent.checked)&&(!(selectedStarter()||(!tester&&selectedWeek()))||starterConsent.checked);}
 function showTerms(){
   if(!prices)return;
   const starter=selectedStarter();
   const amount=currency(prices[selected]);
   const terms=document.querySelector('#terms');
-  starterOptIn.hidden=!starter||!available;
+  const intro=selectedWeek();
+  starterOptIn.hidden=(!starter&&!intro)||!available||tester;
   if(tester){
     starterAck.textContent='';
     terms.textContent='Demo only. No charge today and no subscription or renewal.';
-    document.querySelector('#example-price').textContent=amount+(selected==='year'?' / year':' / week');
+    document.querySelector('#example-price').textContent=intro?'$1.99 first week (example only)':amount+(selected==='year'?' / year':' / week');
     pay.textContent='Simulate payment';
+  }else if(intro){
+    terms.textContent='$1.99 due today for seven days. '+intro.afterWeek;
+    starterAck.textContent='I agree to pay $1.99 today. '+intro.afterWeek;
+    pay.textContent='Continue to Stripe · $1.99 today';
   }else if(starter){
     const first=currency(starter.firstCents), renewal=currency(starter.renewalCents);
     terms.textContent='3 days free, $0 today. Card required. Cancel before the trial ends to avoid the first charge. Then '+first+' for the first paid week and '+renewal+'/week after that until canceled.';
@@ -86,6 +104,8 @@ function draw(){
     const label=card.querySelector('label');
     const detail=card.querySelector('small');
     detail.textContent=tester?'Example price':starter?'3 days free. Card required. '+currency(starter.firstCents)+' for the first paid week, then '+currency(starter.renewalCents)+'/week until canceled.':id==='year'?'Billed yearly':'Billed weekly';
+    const intro=id==='week'?weekOffer:null;
+    if(intro)detail.textContent=tester?'Example only. No charge or renewal.':intro.afterWeek;
     if(id==='year'){
       detail.className='annual';
       if(!tester&&Number.isInteger(prices.reference) && prices.reference>amount){
@@ -96,8 +116,8 @@ function draw(){
       }
     }else label.lastElementChild.style.marginTop='auto';
     const unit=document.createElement('span');
-    unit.textContent=starter?' today':id==='year'?' / year':' / week';
-    card.querySelector('.amount').append(starter?'$0':currency(amount),unit);
+    unit.textContent=intro?' first week':starter?' today':id==='year'?' / year':' / week';
+    card.querySelector('.amount').append(intro?'$1.99':starter?'$0':currency(amount),unit);
     const radio=card.querySelector('input');
     radio.value=id;
     radio.checked=id===selected;
@@ -117,6 +137,7 @@ async function refreshVerification(){
 setInterval(refreshVerification,15000);
 document.addEventListener('visibilitychange',refreshVerification);
 async function load(){
+  available=false;pay.disabled=true;
   if(legacy){
     throw Error('Text JOIN for your current payment link.');
   }else if(ticket||offer){
@@ -155,6 +176,13 @@ async function load(){
       const starterQuote=await starterRequest('quote',{ticket},fetch).catch(()=>null);
       if(starterQuote?.eligible!==false&&validStarterOffer(starterQuote?.starterOffer))nextStarter=starterQuote.starterOffer;
     }
+    const nextWeek=readWeekOffer(result);
+    if(nextWeek?.afterWeek!==weekOffer?.afterWeek){
+      starterConsent.checked=false;
+      consent.checked=false;
+      if(nextWeek&&!selectedByClient)selected='week';
+    }
+    weekOffer=nextWeek;
     prices=result.prices;available=result.available;
     if(Boolean(nextStarter)!==Boolean(starterOffer))starterConsent.checked=false;
     if(!selectedByClient&&!requestedPlan&&!starterOffer&&nextStarter)selected='week';
@@ -172,12 +200,14 @@ async function load(){
 pay.onclick=async()=>{
   if(!canCheckout())return;
   const starter=selectedStarter();
-  const request={billingTerms,plan:selected,expectedCents:prices[selected],consent:consent.checked,liveConsent:consent.checked,
+  const intro=selectedWeek();
+  const quoteFields=intro?{billingTerms:'text-seven-days-v1',expectedCents:199,expectedAfterWeek:intro.afterWeek,weekConsent:tester||starterConsent.checked}:{expectedCents:prices[selected]};
+  const request={billingTerms,plan:selected,...quoteFields,consent:consent.checked,liveConsent:consent.checked,
     ...(starter?{starter:true,expectedTrialDays:starter.trialDays,expectedFirstCents:starter.firstCents,starterConsent:starterConsent.checked}:{})};
   submitting=true;pay.disabled=true;plans.disabled=true;note.textContent=tester?'Simulating payment…':'Opening Stripe…';
   try{
     if(tester){
-      const result=await billing('simulate',{plan:selected,expectedCents:prices[selected],consent:consent.checked,liveCheckout:false});
+      const result=await billing('simulate',{plan:selected,...quoteFields,consent:consent.checked,liveCheckout:false});
       if(result.simulation!==true || result.confirmed!==true || result.chargedCents!==0)throw Error('Couldn’t confirm the simulation. Try again.');
       available=false;pay.hidden=true;
       document.querySelector('#optin').hidden=true;
