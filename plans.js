@@ -1,6 +1,7 @@
 // Starter release freeze: ordinary checkout must not wait on a disabled offer.
 const STARTER_OFFER_PUBLISHED=false;
 import {rememberStarterReceipt,starterRequest,supportsStarterReceipts,validStarterOffer,validStarterTicket} from './starter-checkout.js?v=b000ea1b993c';
+const billingTerms='paid-today-v1';
 const params=new URLSearchParams(location.hash.slice(1));
 const plans=document.querySelector('#plans'), pay=document.querySelector('#pay'), note=document.querySelector('#notice');
 const demo=document.createElement('section');
@@ -67,7 +68,7 @@ function showTerms(){
     pay.textContent='Start 3 days free ($0 today)';
   }else{
     starterAck.textContent='';
-    terms.textContent=selected==='year'?'3 days free, then '+amount+' per year. Renews annually until canceled.':amount+' billed weekly starting today. Renews until canceled.';
+    terms.textContent=selected==='year'?amount+' billed today. Renews annually until canceled.':amount+' billed weekly starting today. Renews until canceled.';
     pay.textContent='Continue to payment';
   }
   pay.disabled=!canCheckout();
@@ -84,9 +85,9 @@ function draw(){
     card.querySelector('strong').textContent=titles[id];
     const label=card.querySelector('label');
     const detail=card.querySelector('small');
-    detail.textContent=tester?'Example price':starter?'3 days free. Card required. '+currency(starter.firstCents)+' for the first paid week, then '+currency(starter.renewalCents)+'/week until canceled.':id==='year'?'3 days free':'Billed weekly';
+    detail.textContent=tester?'Example price':starter?'3 days free. Card required. '+currency(starter.firstCents)+' for the first paid week, then '+currency(starter.renewalCents)+'/week until canceled.':id==='year'?'Billed yearly':'Billed weekly';
     if(id==='year'){
-      detail.className='trial';
+      detail.className='annual';
       if(!tester&&Number.isInteger(prices.reference) && prices.reference>amount){
         const reference=document.createElement('s');
         reference.setAttribute('aria-label','Annual reference price '+currency(prices.reference));
@@ -117,7 +118,7 @@ setInterval(refreshVerification,15000);
 document.addEventListener('visibilitychange',refreshVerification);
 async function load(){
   if(legacy){
-    throw Error('Text your coach for your current pilot checkout link.');
+    throw Error('Text JOIN for your current payment link.');
   }else if(ticket||offer){
     const result=await billing('prices');
     const simulation=result.tester===true && result.simulation===true && result.live!==true;
@@ -143,6 +144,11 @@ async function load(){
       messages.hidden=!hasLine;return;
     }
     if(!tester && (result.live!==true || result.tester || result.simulation))throw Error('Checkout is unavailable. Reopen your personal link from Messages.');
+    if(!tester && result.billingTerms!==billingTerms){
+      available=false;prices=null;pay.disabled=true;consent.checked=false;
+      plans.replaceChildren();document.querySelector('#terms').textContent='';
+      throw Error('Please refresh to see the latest prices before paying.');
+    }
     // Leave ordinary pricing intact; only the private Edge Function can authorize this offer.
     let nextStarter=null;
     if(!paymentOnly&&!tester&&STARTER_OFFER_PUBLISHED&&!offer&&validStarterTicket(ticket)&&result.available===true&&!result.verificationPending&&result.prices?.week===799&&supportsStarterReceipts(receiptStorage())){
@@ -155,7 +161,7 @@ async function load(){
     starterOffer=nextStarter;
     needsConsent=available;document.querySelector('#optin').hidden=!needsConsent;
     if(result.verificationPending){note.textContent='Your number is still being verified. Your checkout will unlock here automatically.';document.querySelector('#retry').hidden=false;draw();return;}
-    document.querySelector('#messages').hidden=available;
+    document.querySelector('#messages').hidden=available||!hasLine;
     note.textContent=tester?'Example checkout only. No card information is collected.':available?'Secure payment through Stripe.':(ticket?'Your profile is saved. ':'')+'Your coach is still setting up payments.';
   }else{
     document.querySelector('main').innerHTML='<header><div><h1>Open your personal payment link</h1><p>Return to your coaching conversation in Messages and tap the link from your coach to continue.</p></div></header>';
@@ -166,7 +172,7 @@ async function load(){
 pay.onclick=async()=>{
   if(!canCheckout())return;
   const starter=selectedStarter();
-  const request={plan:selected,expectedCents:prices[selected],consent:consent.checked,liveConsent:consent.checked,
+  const request={billingTerms,plan:selected,expectedCents:prices[selected],consent:consent.checked,liveConsent:consent.checked,
     ...(starter?{starter:true,expectedTrialDays:starter.trialDays,expectedFirstCents:starter.firstCents,starterConsent:starterConsent.checked}:{})};
   submitting=true;pay.disabled=true;plans.disabled=true;note.textContent=tester?'Simulating payment…':'Opening Stripe…';
   try{
@@ -195,7 +201,7 @@ pay.onclick=async()=>{
     location.assign(url);
   }catch(err){
     if(err.changed){
-      available=false;starterConsent.checked=false;
+      available=false;consent.checked=false;starterConsent.checked=false;
       await load().catch(()=>{document.querySelector('#retry').hidden=false;});
       if(starter&&!selectedStarter())consent.checked=false;
     }

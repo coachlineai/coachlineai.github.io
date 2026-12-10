@@ -51,7 +51,7 @@ const intake=params.get('intake') || (params.has('preview') && sessionStorage.ge
 const personalDemo=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(intake||'');
 function publicDemoComplete(){
   el('heading').textContent='Checkout preview complete';
-  el('message').textContent='For coaching based on your own answers, text your coach for a personal onboarding link.';
+  el('message').textContent='Return to Messages and text JOIN for your personal payment link.';
   el('action').hidden=true;
   const coachLine=sessionStorage.getItem('coachline-preview-line');
   el('sms').href='sms:'+(/^\+[1-9]\d{7,14}$/.test(coachLine)?coachLine:'+16177106179');
@@ -98,7 +98,7 @@ async function confirmPayment(){
         return;
       }
       el('heading').textContent=result.trialing?'Your 3-day free trial has started':'Payment confirmed';
-      el('message').textContent='Your onboarding answers are saved. Open Messages to talk with your AI coach and share your starting photos. You’ll find your private dashboard link in the conversation.';
+      el('message').textContent='You’re on the team 🔥 Go back to Messages and tell your AI coach what you want to work on first.';
       if(/^\+[1-9]\d{7,14}$/.test(result.coachPhone)){
         el('sms').href='sms:'+result.coachPhone;el('sms').hidden=false;
       }
@@ -212,7 +212,7 @@ const plan=params.get('preview');
 if(Object.hasOwn(offers,plan)){
   el('back').href='./plans.html#preview&plan='+plan;
   el('sample').hidden=false;
-  order(plan,personalDemo?Number(params.get('cents')||offers[plan].amount):offers[plan].amount,true,plan==='year');
+  order(plan,personalDemo?Number(params.get('cents')||offers[plan].amount):offers[plan].amount,true,false);
   el('heading').textContent='Preview your checkout';
   el('message').textContent='Try the confirmation step without entering payment details.';
   if(personalDemo){

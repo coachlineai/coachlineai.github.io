@@ -1,9 +1,14 @@
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
+import {buildSync} from 'esbuild';
+import {fileURLToPath} from 'node:url';
 import {runInNewContext} from 'node:vm';
 import {test} from 'node:test';
 
-const script = readFileSync(new URL('../payment.js',import.meta.url),'utf8');
+// Resolve the receipt module before running the page in the isolated DOM.
+const script = buildSync({
+  entryPoints:[fileURLToPath(new URL('../payment.js',import.meta.url))],
+  format:'iife', bundle:true, write:false
+}).outputFiles[0].text;
 const ticket='11111111-1111-4111-8111-111111111111';
 function checkout(hash,reply) {
   const elements=new Map(), requests=[];
