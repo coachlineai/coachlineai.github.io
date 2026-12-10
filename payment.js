@@ -98,7 +98,9 @@ async function confirmPayment(){
         return;
       }
       el('heading').textContent=result.trialing?'Your 3-day free trial has started':'Payment confirmed';
-      el('message').textContent='You’re on the team 🔥 Go back to Messages and tell your AI coach what you want to work on first.';
+      el('message').textContent=result.refundByText===true && !result.trialing
+        ? 'Text REFUND to your coach to get your latest payment back. Once refunded, your subscription ends and you’re back to 8 free AI replies a day.'
+        : 'You’re on the team 🔥 Go back to Messages and tell your AI coach what you want to work on first.';
       if(/^\+[1-9]\d{7,14}$/.test(result.coachPhone)){
         el('sms').href='sms:'+result.coachPhone;el('sms').hidden=false;
       }
