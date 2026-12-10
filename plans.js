@@ -3,6 +3,14 @@ const STARTER_OFFER_PUBLISHED=false;
 import {rememberStarterReceipt,starterRequest,supportsStarterReceipts,validStarterOffer,validStarterTicket} from './starter-checkout.js?v=b000ea1b993c';
 const params=new URLSearchParams(location.hash.slice(1));
 const plans=document.querySelector('#plans'), pay=document.querySelector('#pay'), note=document.querySelector('#notice');
+const demo=document.createElement('section');
+demo.id='tester-preview';
+demo.hidden=true;
+demo.setAttribute('aria-label','Simulated checkout');
+demo.innerHTML=`<div><small>TESTER</small><strong>Demo card •••• 4242</strong></div>
+<div><span>Example price</span><span id="example-price"></span></div>
+<div><strong>Amount due</strong><strong>$0.00</strong></div>`;
+plans.after(demo);
 const legacy=params.has('week');
 const receiptStorage=()=>{try{return sessionStorage;}catch{return null;}};
 let ticket=params.get('intake'), offer=params.get('offer');
@@ -15,7 +23,7 @@ try {
     offer=sessionStorage.getItem('coachline-offer-resume');
   }
 } catch { /* Personal links still work when browser storage is unavailable. */ }
-let needsConsent=false, submitting=false;
+let needsConsent=false, submitting=false, tester=false;
 const consent=document.querySelector('#agree'), starterConsent=document.querySelector('#starter-agree');
 const starterOptIn=document.querySelector('#starter-optin'), starterAck=document.querySelector('#starter-ack');
 consent.onchange=starterConsent.onchange=()=>showTerms();
@@ -43,7 +51,12 @@ function showTerms(){
   const amount=currency(prices[selected]);
   const terms=document.querySelector('#terms');
   starterOptIn.hidden=!starter||!available;
-  if(starter){
+  if(tester){
+    starterAck.textContent='';
+    terms.textContent='Demo only. No charge today and no subscription or renewal.';
+    document.querySelector('#example-price').textContent=amount+(selected==='year'?' / year':' / week');
+    pay.textContent='Simulate payment';
+  }else if(starter){
     const first=currency(starter.firstCents), renewal=currency(starter.renewalCents);
     terms.textContent='3 days free, $0 today. Card required. Cancel before the trial ends to avoid the first charge. Then '+first+' for the first paid week and '+renewal+'/week after that until canceled.';
     starterAck.textContent='I agree to start a 3-day free trial with a card on file. Unless I cancel before it ends, I’ll pay '+first+' for the first paid week, then '+renewal+' every week until I cancel. Text CANCEL SUBSCRIPTION to your coach’s number to cancel.';
@@ -67,10 +80,10 @@ function draw(){
     card.querySelector('strong').textContent=titles[id];
     const label=card.querySelector('label');
     const detail=card.querySelector('small');
-    detail.textContent=starter?'3 days free. Card required. '+currency(starter.firstCents)+' for the first paid week, then '+currency(starter.renewalCents)+'/week until canceled.':id==='year'?'3 days free':'Billed weekly';
+    detail.textContent=tester?'Example price':starter?'3 days free. Card required. '+currency(starter.firstCents)+' for the first paid week, then '+currency(starter.renewalCents)+'/week until canceled.':id==='year'?'3 days free':'Billed weekly';
     if(id==='year'){
       detail.className='trial';
-      if(Number.isInteger(prices.reference) && prices.reference>amount){
+      if(!tester&&Number.isInteger(prices.reference) && prices.reference>amount){
         const reference=document.createElement('s');
         reference.setAttribute('aria-label','Annual reference price '+currency(prices.reference));
         reference.textContent=currency(prices.reference);
@@ -103,6 +116,11 @@ async function load(){
     throw Error('Text your coach for your current pilot checkout link.');
   }else if(ticket||offer){
     const result=await billing('prices');
+    const simulation=result.tester===true && result.simulation===true && result.live!==true;
+    if(simulation!==tester)consent.checked=false;
+    tester=simulation;
+    demo.hidden=!tester;
+    document.querySelector('h1').textContent=tester?'Tester checkout':'Choose your plan';
     waitingForVerification=Boolean(result.verificationPending);
     document.querySelector('#retry').hidden=!waitingForVerification;
     if(result.reviewPhotos){location.replace('./onboarding/#review='+encodeURIComponent(ticket)+'&next=plans');return 'redirecting';}
@@ -116,10 +134,10 @@ async function load(){
       note.textContent='Your coaching plan is active. Return to your conversation to get started.';
       messages.hidden=!hasLine;return;
     }
-    if(result.live!==true)throw Error('Live checkout is unavailable. Reopen your personal link from Messages.');
+    if(!tester && (result.live!==true || result.tester || result.simulation))throw Error('Checkout is unavailable. Reopen your personal link from Messages.');
     // Leave ordinary pricing intact; only the private Edge Function can authorize this offer.
     let nextStarter=null;
-    if(STARTER_OFFER_PUBLISHED&&!offer&&validStarterTicket(ticket)&&result.available===true&&!result.verificationPending&&result.prices?.week===799&&supportsStarterReceipts(receiptStorage())){
+    if(!tester&&STARTER_OFFER_PUBLISHED&&!offer&&validStarterTicket(ticket)&&result.available===true&&!result.verificationPending&&result.prices?.week===799&&supportsStarterReceipts(receiptStorage())){
       const starterQuote=await starterRequest('quote',{ticket},fetch).catch(()=>null);
       if(starterQuote?.eligible!==false&&validStarterOffer(starterQuote?.starterOffer))nextStarter=starterQuote.starterOffer;
     }
@@ -130,7 +148,7 @@ async function load(){
     needsConsent=available;document.querySelector('#optin').hidden=!needsConsent;
     if(result.verificationPending){note.textContent='Finish messaging verification from your coach’s page. Your checkout will unlock here automatically.';document.querySelector('#retry').hidden=false;draw();return;}
     document.querySelector('#messages').hidden=available;
-    note.textContent=available?'Secure payment through Stripe.':(ticket?'Your profile is saved. ':'')+'Your coach is still setting up payments.';
+    note.textContent=tester?'Example checkout only. No card information is collected.':available?'Secure payment through Stripe.':(ticket?'Your profile is saved. ':'')+'Your coach is still setting up payments.';
   }else{
     document.querySelector('main').innerHTML='<header><div><h1>Open your personal payment link</h1><p>Return to your coaching conversation in Messages and tap the link from your coach to continue.</p></div></header>';
     return;
@@ -142,8 +160,20 @@ pay.onclick=async()=>{
   const starter=selectedStarter();
   const request={plan:selected,expectedCents:prices[selected],consent:consent.checked,liveConsent:consent.checked,
     ...(starter?{starter:true,expectedTrialDays:starter.trialDays,expectedFirstCents:starter.firstCents,starterConsent:starterConsent.checked}:{})};
-  submitting=true;pay.disabled=true;plans.disabled=true;note.textContent='Opening Stripe…';
+  submitting=true;pay.disabled=true;plans.disabled=true;note.textContent=tester?'Simulating payment…':'Opening Stripe…';
   try{
+    if(tester){
+      const result=await billing('simulate',{plan:selected,expectedCents:prices[selected],consent:consent.checked,liveCheckout:false});
+      if(result.simulation!==true || result.confirmed!==true || result.chargedCents!==0)throw Error('Couldn’t confirm the simulation. Try again.');
+      available=false;pay.hidden=true;
+      document.querySelector('#optin').hidden=true;
+      document.querySelector('h1').textContent='Simulation complete';
+      document.querySelector('#terms').textContent='No payment or subscription was created.';
+      note.textContent='You paid $0.00. Return to Messages to continue coaching.';
+      const messages=document.querySelector('#messages');
+      if(/^\+[1-9]\d{7,14}$/.test(result.line)){messages.href='sms:'+result.line;messages.hidden=false;}
+      return;
+    }
     const storage=starter?receiptStorage():null;
     if(starter&&!supportsStarterReceipts(storage))throw Error('This tab can’t save your starter receipt. Allow session storage before opening Stripe.');
     const result=starter?await starterRequest('open',{ticket,...request},fetch):await billing('checkout',request);

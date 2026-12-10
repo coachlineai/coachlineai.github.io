@@ -31,7 +31,7 @@ export async function liveRoster(owner,preview){
       </div>
       <div class="roster-tools">
         <label>Search clients<input type="search" placeholder="Name or last 4 digits"></label>
-        <label>Payment status<select data-filter><option value="">All clients</option><option>Sandbox payment</option><option>Paid</option><option>Free trial</option><option>Access active</option><option>Awaiting payment</option><option>Ended</option></select></label>
+        <label>Payment status<select data-filter><option value="">All clients</option><option>Tester</option><option>Sandbox payment</option><option>Paid</option><option>Free trial</option><option>Access active</option><option>Awaiting payment</option><option>Ended</option></select></label>
         <label>Sort by<select data-sort><option value="recent">Recently joined</option><option value="az">Name A to Z</option><option value="za">Name Z to A</option></select></label>
       </div>
       <div data-results aria-live="polite">Loading clients…</div>
@@ -61,7 +61,7 @@ export async function liveRoster(owner,preview){
   const cell=(title,html)=>`<td data-label="${title}">${html}</td>`;
   function overviewCells(c){
     const payment=rosterPayment(c,billing);
-    const tone=({'Paid':'paid','Awaiting payment':'pending','Sandbox payment':'sandbox'})[payment]||'neutral';
+    const tone=({'Paid':'paid','Awaiting payment':'pending','Tester':'sandbox','Sandbox payment':'sandbox'})[payment]||'neutral';
     const statusText=payment==='Awaiting payment'?'Pending':payment==='Sandbox payment'?'Sandbox':payment;
     const plan=c.plan?`<small>${label(labels[c.plan])} · ${label(price.format(c.amount/100))}${payment==='Free trial'?' after trial':''}</small>`:'';
     const pdf=c.onboarding_completed_at?`<button data-pdf="${label(c.id)}">Open PDF</button>`:

@@ -20,7 +20,7 @@ const btn = (v,label) => '<button class="action-link" data-go="'+v+'">'+label+'<
 const stat = (title,value,note) => '<div class="stat"><span>'+title+'</span><strong>'+value+'</strong><small>'+note+'</small></div>';
 const line = (label,value) => '<div class="split-row"><span>'+label+'</span><b>'+value+'</b></div>';
 const empty = msg => '<p class="empty">'+msg+'</p>';
-const stages=['Onboarding','Awaiting checkout','Live access','Sandbox'];
+const stages=['Onboarding','Awaiting checkout','Live access','Tester','Sandbox'];
 let snapshot, billing, billingState='loading', query='', stage='', bugFilter='All', loading=false;
 const net = () => billing ? money(billing.net) : billingState==='loading' ? '…' : 'Unavailable';
 function heading(title,subtitle) {
