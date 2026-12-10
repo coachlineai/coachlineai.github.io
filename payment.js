@@ -90,6 +90,10 @@ async function confirmPayment(){
     const result=await response.json();
     if(result.state==='active'){
       order(result.plan,result.amount,result.demo,result.trialing);
+      if(result.introWeek===true&&result.plan==='week'&&!result.demo&&!result.trialing){
+        if(result.amount===199)el('caption').textContent='$1.99 paid for the first week. Renews at $7.99 per week until canceled.';
+        else if(result.amount===799)el('caption').textContent='$7.99 paid for this week. Renews weekly until canceled.';
+      }
       if(result.demo){el('sample').hidden=false;el('back').href='./plans.html#preview';publicDemoComplete();return;}
       if(result.sandbox){
         el('heading').textContent='Test payment confirmed';
