@@ -13,6 +13,23 @@ export function startingPhotoReminder(goal:string,missing:string[]){
     ' so we can compare your progress '+(goalPurpose[goal]||'over time')+'. Caption each one with its view.';
 }
 
+// Match logged names to individually prescribed strength movements. Keep the
+// original prescription for the follow-up, including sets, reps and equipment.
+export function unreportedExercises(session:string|undefined,rows:any[]):string[]{
+  if(!session || restSession(session))return [];
+  const key=(name:string)=>name.toLowerCase().replace(/[-_]/g,' ').replace(/\bpush ups?\b/g,'pushup').replace(/\bpull ups?\b/g,'pullup')
+    .replace(/\bpresses\b/g,'press').replace(/\b(lunge|raise|squat|row|curl|lift|deadlift|dip|pushup|pullup)s\b/g,'$1').replace(/[^a-z0-9 ]/g,'').replace(/\s+/g,' ').trim();
+  const logged=new Set<string>(rows.flatMap(row=>Array.isArray(row.exercise_sets)?row.exercise_sets:[])
+    .filter(ex=>typeof ex?.name==='string' && ex.reps?.length).map(ex=>key(ex.name)));
+  if(!logged.size)return [];
+  const items=session.split(/\s*[|;•]\s*|\n/).map(item=>item.trim()).filter(Boolean);
+  if(items.length<2)return [];
+  const names=items.map(item=>key(item.replace(/^\s*[-*]\s*/, '').replace(/^(?:\d+\s*[x×]\s*\d+(?:[-–]\d+)?\s+)(?:of\s+)?/i,'')
+    .split(/\s*[:(–—]\s*|\s+-\s+|,?\s+\d/)[0]));
+  if(!names.some(name=>logged.has(name)))return [];
+  return items.filter((item,i)=>names[i] && !logged.has(names[i]) && !/^(?:rest\b|cool.?down\b|warm.?up\b)/i.test(item));
+}
+
 const meals=['Breakfast','Lunch','Snack','Dinner'];
 export function planReminder(question:string,check:any,rows:any[],mealPlan:string,weekday:string,photos:boolean,usedTracker=false){
   if(!check || check.mealPeriod==='overnight')return '';
@@ -26,6 +43,8 @@ export function planReminder(question:string,check:any,rows:any[],mealPlan:strin
     const missing=[];
     if(photos&&!day.some(r=>r.kind==='workout_snap'))missing.push('a workout photo');
     if(!day.some(r=>r.exercise_sets?.length) && !/walk|cardio|jog|run|swim|cycl|yoga|stretch/i.test(scheduled))missing.push('your actual sets and reps');
+    const pending=unreportedExercises(scheduled,day);
+    if(pending.length)missing.push('an update on '+pending.join(', ')+' (done, changed or skipped)');
     if(!missing.length && check.workoutLogged)return '';
     const lead=check.workoutLogged?'By the way, your session is logged.':'By the way, when you finish today’s workout,';
     const prompt=missing.length?' send '+missing.join(' and ')+'.':check.workoutLogged?'':' let me know how it went.';

@@ -30,6 +30,7 @@ export function opusCaf(input:Uint8Array){
   const source=new DataView(input.buffer,input.byteOffset,input.byteLength);
   const packets:Uint8Array[]=[];
   let offset=0,pieces:Uint8Array[]=[],serial:number|undefined,sequence=0,granule=0,eos=false;
+  let firstAudioEnd=0,firstAudioPackets=0;
   while(offset<input.length){
     if(eos||offset+27>input.length||ascii(input,offset,4)!=='OggS'||input[offset+4]!==0)throw Error('Expected Ogg Opus');
     const stream=source.getUint32(offset+14,true),flags=input[offset+5];
@@ -45,6 +46,12 @@ export function opusCaf(input:Uint8Array){
       pieces.push(input.subarray(pos,pos+len));pos+=len;
       if(len<255){packets.push(join(pieces));pieces=[];}
     }
+    // Ogg streams can start at a nonzero granule. Only an audio page
+    // before EOS establishes its origin independently of end trimming.
+    if(!eos && !firstAudioPackets && packets.length>2 && size>=0n){
+      firstAudioEnd=Number(size);
+      firstAudioPackets=packets.length-2;
+    }
     offset=pos;
   }
   const head=packets.shift(),tags=packets.shift();
@@ -52,7 +59,9 @@ export function opusCaf(input:Uint8Array){
   const frames=packetFrames(packets[0]);
   if(packets.some(p=>!p.length||packetFrames(p)!==frames))throw Error('Variable Opus duration');
   const skip=head[10]+(head[11]<<8),total=frames*packets.length;
-  if(granule<=skip||granule>total)throw Error('Invalid duration');
+  const origin=Math.max(0,firstAudioEnd-firstAudioPackets*frames);
+  const duration=granule-origin;
+  if(!Number.isSafeInteger(granule)||duration<=skip||duration>total)throw Error('Invalid duration');
   // Ogg granules always count 48 kHz samples. Messages' native voice-note
   // profile uses a mono Opus decoder clocked at 24 kHz (480 frames per 20 ms).
   // Opus decoders select their output rate and channel count at decode time.

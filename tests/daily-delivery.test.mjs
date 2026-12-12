@@ -3,22 +3,23 @@ import {readFileSync} from 'node:fs';
 import {stripTypeScriptTypes} from 'node:module';
 import {test} from 'node:test';
 import vm from 'node:vm';
+import {unreportedExercises} from '../supabase/functions/_shared/follow-through.ts';
 import {spokenReply,voiceLinks} from '../supabase/functions/_shared/reply-speech.ts';
 
 const source = ['../_shared/client-greeting.ts','../_shared/personality.ts','cycle.ts','trainer.ts','index.ts'].map(name =>
   readFileSync(new URL('../supabase/functions/coaching-worker/'+name,import.meta.url),'utf8')
     .replace(/^import .*;$/gm,'').replaceAll('export ','')).join('\n');
-async function check(slot,{greetings=[],logs=[],override=null,followup=false,date='2026-11-30',reminders=true,voiceSlot=false,brokenAudio=false,mediaPayloads=[],audioStatus=200,linkStatus=200,resume=null,steps=[],creatorJob=null,allowed=true,localTime=null,expectedState=null,missingViews=null,expectedSpeech=/Rows/}={}) {
+async function check(slot,{greetings=[],logs=[],dailyStep=null,photoSet=null,clockDay='2026-11-30',clockWeekday='Monday',override=null,followup=false,date='2026-11-30',reminders=true,voiceSlot=false,brokenAudio=false,mediaPayloads=[],audioStatus=200,linkStatus=200,resume=null,steps=[],creatorJob=null,allowed=true,localTime=null,expectedState=null,missingViews=null,expectedSpeech=/Rows/}={}) {
   const sent=[], updates=[];
   const client={client_key:'client',creator_id:'trainer',phone:'fixture',completed_at:'2026-11-01',
-    routine_zone:localTime?'America/New_York':null,voice_imessage:voiceSlot,coaching_processing_consent_at:'yes',photo_consent_at:'yes',photo_saved_at:missingViews?null:'yes',routine_reminders:reminders,birth_date:'1990-01-01'};
+    routine_zone:localTime?'America/New_York':null,daily_step:dailyStep,voice_imessage:voiceSlot,coaching_processing_consent_at:'yes',photo_consent_at:'yes',photo_consent_version:'progress-photos-v2',photo_saved_at:missingViews?null:'yes',routine_reminders:reminders,birth_date:'1990-01-01'};
   const db={from(table){
     const q={select(){return q},eq(){return q},order(){return q},in(){return {data:logs}},
       limit(){return {data:override?[{body:override}]:[]}},update(change){updates.push(change);return q},
       single(){return {data:table==='coach_client_intake'?client:{phone_line:'fixture'}}}};
     return q;
-  },rpc(name,args){if(name==='client_greetings_on'){assert.equal(args.member,'client');assert.equal(args.day,'2026-11-30');return {data:typeof greetings==='function'?greetings():greetings}}if(name==='required_starting_views')return {data:missingViews};if(name==='client_elevenlabs_voice')return {data:'creator-voice'};if(name==='creator_delivery_allowed')return {data:allowed};if(name==='coaching_delivery_step')steps.push(args.idx);return {data:null}}};
-  const context=vm.createContext({spokenReply,voiceLinks,selectReplyVoice:async(_db,client,owner,service,key)=>{
+  },rpc(name,args){if(name==='daily_coaching_access')return {data:true};if(name==='coach_photo_set')return {data:typeof photoSet==='function'?photoSet():photoSet};if(name==='client_greetings_on'){assert.equal(args.member,'client');assert.equal(args.day,clockDay);return {data:typeof greetings==='function'?greetings():greetings}}if(name==='required_starting_views')return {data:missingViews};if(name==='client_elevenlabs_voice')return {data:'creator-voice'};if(name==='creator_delivery_allowed')return {data:allowed};if(name==='coaching_delivery_step')steps.push(args.idx);return {data:null}}};
+  const context=vm.createContext({unreportedExercises,spokenReply,voiceLinks,selectReplyVoice:async(_db,client,owner,service,key)=>{
     assert.deepEqual([client,owner,service,key],['client','trainer','imessage','job:1:0']);return 'creator-voice';
   },prepareVoiceNote:async(_db,client,owner,voice,words)=>{
     assert.equal(voice,'creator-voice');assert.match(words,expectedSpeech);return brokenAudio?null:'https://example.invalid/AudioMessage.caf';
@@ -26,7 +27,7 @@ async function check(slot,{greetings=[],logs=[],override=null,followup=false,dat
     Deno:{env:{get:()=>undefined},serve(){}},fetch:async(url,opt)=>{mediaPayloads.push(JSON.parse(opt.body));sent.push(JSON.parse(opt.body).content);return Response.json({message_handle:'fixture'},{status:JSON.parse(opt.body).media_url?audioStatus:JSON.parse(opt.body).content==='https://example.org/progress'?linkStatus:200});}});
   vm.runInContext(stripTypeScriptTypes(source),context);
   vm.runInContext(`canSend=async()=>true; progressLink=async()=>'https://example.org/progress';
-    routineClock=()=>({day:'2026-11-30',weekday:'Monday',meal:'Dinner',time:${JSON.stringify(localTime||'18:00')}});
+    routineClock=()=>({day:${JSON.stringify(clockDay)},weekday:${JSON.stringify(clockWeekday)},meal:'Dinner',time:${JSON.stringify(localTime||'18:00')}});
     currentPlans=async()=>({meal:'Monday: Breakfast: eggs | Lunch: wrap | Snack: nuts | Dinner: beans',workout:'Monday: Rows, 3 sets'});`,context);
   await context.process(creatorJob||{id:1,job_key:'routine',kind:'reply',cursor_index:resume?1:0,messages:resume,attempts:0,client_id:'client',
     input:{routine:slot,day:date,followup,expires:new Date(Date.now()+60000).toISOString()}});
@@ -173,4 +174,57 @@ test('active recovery does not request workout proof or repeat completed check-i
   assert.deepEqual(await check('Workout',{override:'Active recovery: easy walk',followup:true}),[]);
   const logs=['Breakfast','Lunch','Snack','Dinner'].map(body=>({kind:'meal_done',body}));
   assert.deepEqual(await check('Lunch',{localTime:'12:05',logs,override:'Recovery day',greetings:['afternoon']}),[]);
+});
+
+test('local noon and evening send one written greeting with the due meal, including in voice mode',async()=>{
+  for(const [slot,time,period] of [['Lunch','12:00','afternoon'],['Dinner','18:00','evening']]){
+    const opts={voiceSlot:true,localTime:time};
+    const [due]=await check(slot,opts);
+    assert.ok(due.startsWith('Good '+period+'! '+slot+' check-in'));
+    const [settled]=await check(slot,{...opts,logs:[{kind:'meal_done',body:slot}]});
+    assert.ok(settled.startsWith('Good '+period+'!'));
+    assert.doesNotMatch(settled,/photo of your|check-in/);
+    assert.deepEqual(await check(slot,{...opts,greetings:[period],logs:[{kind:'meal_done',body:slot}]}),[]);
+  }
+});
+
+test('a partial exercise log names the remaining prescribed movements',async()=>{
+  const session='Squats 3x8 | Rows 3x10 | Bench press 3x6';
+  const rows=[{kind:'workout_details',exercise_sets:[{name:'Squat',reps:[8,8,8]}]}];
+  const [reply]=await check('Workout',{override:session,logs:rows,followup:true});
+  assert.match(reply,/update on Rows 3x10, Bench press 3x6/);
+  assert.deepEqual(unreportedExercises(session,[...rows,{exercise_sets:[{name:'Rows',reps:[10]},{name:'Bench press',reps:[6]}]}]),[]);
+});
+
+test('Friday asks for outstanding weekly views once eligible and retires completed or stale requests',async()=>{
+  const day='2026-12-11';
+  const job={id:1,job_key:'friday:'+day,client_id:'client',kind:'friday',input:{},cursor_index:0};
+  const opts={clockDay:day,clockWeekday:'Friday',localTime:'10:00',creatorJob:job};
+  const [request]=await check('',{...opts,photoSet:{key:day,missing:['side']}});
+  assert.match(request,/side progress photo so we can compare/);
+  assert.doesNotMatch(request,/front|back/i);
+  assert.deepEqual(await check('',{...opts,photoSet:{key:day,missing:[]}}),[]);
+  let lookups=0;
+  assert.deepEqual(await check('',{...opts,photoSet:()=>({key:day,missing:++lookups===1?['side']:[]})}),[]);
+  assert.equal(lookups,2);
+  assert.deepEqual(await check('',{...opts,clockDay:'2026-12-12',clockWeekday:'Saturday',expectedState:'expired'}),[]);
+});
+
+test('an evening check-in during setup names only the missing baseline view',async()=>{
+  const [message]=await check('Dinner',{dailyStep:'photo',localTime:'18:00',missingViews:['back'],voiceSlot:true});
+  assert.match(message,/^Good evening!.*back starting photo/);
+  assert.doesNotMatch(message,/dinner check-in|front|side/i);
+});
+
+test('voice intro, every written plan item, and a separate feedback question reach the transport in order',async()=>{
+  for(const [kind,items] of [['workout',['Goblet squat 3x8','Cable row 3x10','Lateral raise 2x12']],['meal',['Breakfast: oats','Lunch: lentils','Snack: berries','Dinner: rice']]]){
+    const prompt='Does this plan work for you?';
+    const job={id:1,client_id:'client',job_key:'plan',kind:'reply',input:{planPart:kind},cursor_index:0,
+      messages:[{kind:'coach',body:'Your plan is ready.'},{kind,body:'Monday: '+items.join(' | '),textOnly:true},{kind:'coach',body:prompt,textOnly:true,planFeedback:true}]};
+    const payloads=[];
+    await check('',{creatorJob:job,voiceSlot:true,mediaPayloads:payloads,expectedSpeech:/Your plan is ready/});
+    assert.equal(payloads[0].media_url,'https://example.invalid/AudioMessage.caf');
+    assert.deepEqual(payloads[1].content.split('\n').filter(line=>line.startsWith('• ')),items.map(item=>'• '+item));
+    assert.equal(payloads[2].content,prompt);
+  }
 });
