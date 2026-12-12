@@ -60,7 +60,7 @@ async function greeting({directory=null,canSpeak=true,pilot=true,voice=false,dir
   const response=await handle(new Request('https://example.invalid',{method:'POST',
     headers:{'sb-signing-secret':'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'},
     body:JSON.stringify({from_number:sender,to_number:line,is_outbound:false,service,content,media_url:media,message_handle:'first'})}));
-  if(check)check(sentBody);
+  if(check)check(sentBody==='Reply SKIP to continue without starting photos.'?envelopes.at(-2)?.content:sentBody);
   return {status:response.status,calls};
 }
 
@@ -161,7 +161,9 @@ test('a returning adult must grant photo permission before an attached photo can
 
 test('READY opens onboarding, and DONE after saving asks for starting photos before checkout',async()=>{
   await greeting({content:'ready',check:body=>{assert.match(body,/onboarding\/#example/);assert.doesNotMatch(body,/send DONE/);}});
-  await greeting({content:'done',stage:'payment',check:body=>{assert.match(body,/FRONT, BACK or SIDE/);assert.doesNotMatch(body,/plans.html/);}});
+  const envelopes=[];
+  await greeting({content:'done',stage:'payment',envelopes,check:body=>{assert.match(body,/FRONT, BACK or SIDE/);assert.doesNotMatch(body,/plans.html/);}});
+  assert.equal(envelopes.at(-1).content,'Reply SKIP to continue without starting photos.');
 });
 
 test('uncaptioned photos can reach meal and equipment analysis before baseline completion',async()=>{
